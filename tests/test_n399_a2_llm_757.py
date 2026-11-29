@@ -40,10 +40,11 @@ def _version(binary: str) -> str:
     return out.stdout.strip().splitlines()[0]
 
 
-def test_battle_binary_is_0401():
-    # переход 25.11 (директива владельца «Переходи на новый релиз, и переводи АСС»): миграция офиса на Metalogos v0.40.1
+def test_battle_binary_is_0402():
+    # переход 29.11 (пост-релизная волна; релиз v0.40.2 опубликован по приказу владельца
+    # «Тег v0.40.2 на 952eb93b + публикуй»): миграция офиса на Metalogos v0.40.2
     v = _version("bin/mlog")
-    assert "0.40.1" in v, f"боевой бинарь должен быть 0.40.1 (релиз v0.40.1), получено: {v}"
+    assert "0.40.2" in v, f"боевой бинарь должен быть 0.40.2 (релиз v0.40.2), получено: {v}"
 
 
 def test_prev_good_binary_is_0271():
@@ -61,10 +62,10 @@ def test_old_binaries_are_out():
 
 
 def test_battle_binary_sha256_matches_artifact():
-    # целостность релиз-артефакта тега v0.40.1 (sha256 из SHA256SUMS релиза; переход 2026-11-25, директива владельца)
-    expected_prefix = "066c3f9ac4b7bcaab3072812eef14a07b368bf1d758dcb9b10ee009f9791afba"
+    # целостность релиз-артефакта тега v0.40.2 (sha256 из SHA256SUMS релиза; переход 2026-11-29, пост-релизная волна)
+    expected_prefix = "f828a286589b9db525b470478e9a1d42a0f4411b588a09277161d6147c45a688"
     h = hashlib.sha256((REPO_ROOT / "bin" / "mlog").read_bytes()).hexdigest()
-    assert h == expected_prefix, f"bin/mlog sha256={h}, ожидание SHA256SUMS v0.40.1: {expected_prefix}"
+    assert h == expected_prefix, f"bin/mlog sha256={h}, ожидание SHA256SUMS v0.40.2: {expected_prefix}"
 
 
 def test_prev_good_binary_sha256_matches():
