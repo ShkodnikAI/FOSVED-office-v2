@@ -163,7 +163,14 @@ pattern OutboxFlush() -> String {
       let _ = SendTelegramReply(env("OWNER_TELEGRAM_ID"), to_string(get(msgs, k)))
       let k = k + 1.0
     }
-    let _ = db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL", [])
+    // #786 A.3: пометка ТОЛЬКО строк из выборки (:600) — цикл по одному id,
+    // параметризованный UPDATE (строковый IN (...) — SQL_DYNAMIC, Category A).
+    // Строка, вставленная после выборки (гонка с proxy/lz_github.py:858,
+    // Flask-поток deliver="outbox"), НЕ получает sent_at без отправки —
+    // потеря без следа невозможна; дедуп (:586) на ней не съезжает.
+    each mrow in rows {
+      let _ = TryVal(try db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL AND id = ?1", [to_string(json_get(mrow, "id", ""))]))
+    }
     let _ = AuditLog("owner_outbox_flush", "system", "delivered parts=" + to_string(to_int(length(msgs))) + " chunks=" + to_string(to_int(total)) + " rows=" + to_string(to_int(length(rows))))
     return "outbox: delivered"
   }
@@ -183,7 +190,10 @@ pattern OutboxFlush() -> String {
   let capped_text = "🌙 Ночной отчёт (часть " + to_string(to_int(OutboxMaxParts())) + ")\nОтчёт не поместился: ещё " + to_string(to_int(more)) + " частей"
   let miniapp_url = RenderUrl() + "/miniapp/" + doc_id
   let _ = SendReportMiniAppMessage(TgToken(), env("OWNER_TELEGRAM_ID"), capped_text, miniapp_url, "night", doc_id)
-  let _ = db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL", [])
+  // #786 A.3: см. ветку выше — только выборка :600, цикл по одному id.
+  each mrow2 in rows {
+    let _ = TryVal(try db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL AND id = ?1", [to_string(json_get(mrow2, "id", ""))]))
+  }
   let _ = AuditLog("owner_outbox_flush", "system", "delivered parts=" + to_string(to_int(OutboxMaxParts())) + " chunks=" + to_string(to_int(total)) + " rows=" + to_string(to_int(length(rows))) + " capped=1 archived_rows=" + to_string(to_int(arch_n)) + " doc=" + doc_id)
   return "outbox: delivered (capped)"
 }
