@@ -567,7 +567,15 @@ pattern OutboxPut(source: String, text: String) -> String {
       return "replaced"
     }
   }
-  let _ = db_execute("INSERT INTO owner_outbox (source, text) VALUES (?1, ?2)", [source, text])
+  // #786 A.2: гвард INSERT — транзиентный write-lock (прецедент #771 F,
+  // database is locked) не роняет паттерн; честный возврат "failed: …"
+  // расширяет контракт "queued"/"replaced"; колл-сайты возврат игнорируют
+  // (обратная совместимость). Аудит — best-effort под TryVal (#569 A.4).
+  let ins = try db_execute("INSERT INTO owner_outbox (source, text) VALUES (?1, ?2)", [source, text])
+  if ins.ok == false {
+    let _ = TryVal(try AuditLog("outbox_put_fail", "system", source + " " + redact(to_string(ins.error), "hash_only")))
+    return "failed: insert"
+  }
   return "queued"
 }
 
@@ -700,7 +708,14 @@ pattern OutboxFlush() -> String {
       let _ = SendTelegramReply(env("OWNER_TELEGRAM_ID"), to_string(get(msgs, k)))
       let k = k + 1.0
     }
-    let _ = db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL", [])
+    // #786 A.3: пометка ТОЛЬКО строк из выборки (:600) — цикл по одному id,
+    // параметризованный UPDATE (строковый IN (...) — SQL_DYNAMIC, Category A).
+    // Строка, вставленная после выборки (гонка с proxy/lz_github.py:858,
+    // Flask-поток deliver="outbox"), НЕ получает sent_at без отправки —
+    // потеря без следа невозможна; дедуп (:586) на ней не съезжает.
+    each mrow in rows {
+      let _ = TryVal(try db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL AND id = ?1", [to_string(json_get(mrow, "id", ""))]))
+    }
     let _ = AuditLog("owner_outbox_flush", "system", "delivered parts=" + to_string(to_int(length(msgs))) + " chunks=" + to_string(to_int(total)) + " rows=" + to_string(to_int(length(rows))))
     return "outbox: delivered"
   }
@@ -720,7 +735,10 @@ pattern OutboxFlush() -> String {
   let capped_text = "🌙 Ночной отчёт (часть " + to_string(to_int(OutboxMaxParts())) + ")\nОтчёт не поместился: ещё " + to_string(to_int(more)) + " частей"
   let miniapp_url = RenderUrl() + "/miniapp/" + doc_id
   let _ = SendReportMiniAppMessage(TgToken(), env("OWNER_TELEGRAM_ID"), capped_text, miniapp_url, "night", doc_id)
-  let _ = db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL", [])
+  // #786 A.3: см. ветку выше — только выборка :600, цикл по одному id.
+  each mrow2 in rows {
+    let _ = TryVal(try db_execute("UPDATE owner_outbox SET sent_at = datetime('now') WHERE sent_at IS NULL AND id = ?1", [to_string(json_get(mrow2, "id", ""))]))
+  }
   let _ = AuditLog("owner_outbox_flush", "system", "delivered parts=" + to_string(to_int(OutboxMaxParts())) + " chunks=" + to_string(to_int(total)) + " rows=" + to_string(to_int(length(rows))) + " capped=1 archived_rows=" + to_string(to_int(arch_n)) + " doc=" + doc_id)
   return "outbox: delivered (capped)"
 }
@@ -941,7 +959,12 @@ pattern NightTickSlot() -> String {
     if length(parts) > 2.0 then { let last_started = to_string(get(parts, 2.0)) }
     let msg = "ночной тик " + NightTickAttemptDay() + ": догон остановлен после " + n_attempts + " незавершённых попыток (последняя " + last_started + ") — спираль рестартов, см. #728"
     let _ = TryVal(try AuditLog("cron_night_tick", "system", msg))
-    let _ = OutboxPut("night-tick", msg)
+    // #786 A.1: гвард колл-сайта — сбой одной записи outbox не роняет
+    // ночной слот (образец app.mlog:1864; аудит при сбое, слот живёт).
+    let opr944 = try OutboxPut("night-tick", msg)
+    if opr944.ok == false {
+      let _ = TryVal(try AuditLog("outbox_put_fail", "system", "night-tick " + redact(to_string(opr944.error), "hash_only")))
+    }
     return msg
   }
   let attempt_no = NightTickAttemptOpen()
@@ -1081,7 +1104,13 @@ pattern NightTickSlot() -> String {
   let _ = TryVal(try AuditLog("cron_night_tick", "system", report))
   // #550 A.1: итог тика — в outbox (доставка слотом night-report в 07:15 Минск),
   // немедленной ночной отправки больше нет.
-  let _ = OutboxPut("night-tick", report)
+  // #786 A.1: гвард колл-сайта — INSERT-сбой (A.2 возвращает "failed: …"
+  // без крэша) или крэш самого OutboxPut не прерывает тик: попытка ниже
+  // закрывается, отчёт ночи не теряется. Образец — app.mlog:1864.
+  let opr1084 = try OutboxPut("night-tick", report)
+  if opr1084.ok == false {
+    let _ = TryVal(try AuditLog("outbox_put_fail", "system", "night-tick " + redact(to_string(opr1084.error), "hash_only")))
+  }
   // #728 B.2: тик дошёл до конца — попытка закрыта; следующий catch-up
   // (если контейнер умрёт ПОСЛЕ этого) увидит завершённую попытку и по
   // resume-маркерам №588 честно пропустит выполненные фазы, не новую попытку.
