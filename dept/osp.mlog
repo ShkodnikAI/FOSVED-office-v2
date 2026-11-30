@@ -600,7 +600,11 @@ pattern OSPStaleTopicLive(query: String) -> String {
 // ДО прогноза, шапка «Данные на: …» — в каждый отчёт ОСП.
 // Возврат: "latest|age|collect_age" (часы, "-1" = нет данных/None).
 pattern OSPFreshnessData(query: String, dept: String) -> String {
-  let resp = TryVal(try http_post("http://127.0.0.1:4000/news/freshness", json_encode({query: query, dept: dept}), "application/json"))
+  // #781: мост redact(…, "all") у стока (upgrade.md 0.39.1→0.40.0, ADR-0154
+  // §10): карточка (OSPFCardLine → OSPFreshnessCardLine) теперь тоже читает
+  // свежесть — путь вопроса до http_post; текст вопроса low-entropy — значение
+  // не искажается (проба фикстуры n781), метка public.
+  let resp = TryVal(try http_post("http://127.0.0.1:4000/news/freshness", redact(json_encode({query: query, dept: dept}), "all"), "application/json"))
   if to_string(resp) == "()" then { return "unavailable|-1|-1" }
   let parsed = TryVal(try parse_json(to_string(resp)))
   if to_string(parsed) == "()" then { return "unavailable|-1|-1" }
@@ -1679,14 +1683,37 @@ pattern OSPFTestTables() -> String {
 }
 
 // Числовой хвост ответу владельцу — ТОЛЬКО из строки БД (инвариант 8)
+// #781 OSP-FRESH-2: строка возраста данных для ВИДИМОЙ карточки. Шапка
+// OSPFreshnessHeader идёт только в LLM-контекст (:870) — карточка
+// владельца возраст не несла (дефект аудита 25.11, перенос из #740:
+// инцидент 17.11 — прогноз по мосту вышел на данных суток давности).
+// Форма «Данные на: <время> (возраст N ч)»; вневременные вопросы
+// (OSPSkipLiveSearch) строки не несут; недоступность и пустой кэш
+// называются честно, возраст -1 владельцу не показывается.
+pattern OSPFreshnessCardLine(query: String) -> String {
+  if OSPSkipLiveSearch(query) then { return "" }
+  let parts = split(OSPFreshnessData(query, "osp"), "|")
+  let latest = to_string(get(parts, 0.0))
+  let age = to_string(get(parts, 1.0))
+  if latest == "unavailable" or latest == "" or latest == "()" then {
+    return "\nДанные на: недоступно (свежесть не оценена)"
+  }
+  if latest == "нет записей" then {
+    return "\nДанные на: нет записей по теме"
+  }
+  return "\nДанные на: " + latest + " (возраст " + age + " ч)"
+}
+
 pattern OSPFCardLine(forecast_id: Float) -> String {
-  let rows = query("SELECT id, status, p_final, kent_label, resolve_by FROM osp_forecast WHERE id = ?", [to_string(forecast_id)])
+  let rows = query("SELECT id, status, p_final, kent_label, resolve_by, question FROM osp_forecast WHERE id = ?", [to_string(forecast_id)])
   if length(rows) == 0.0 then { return "" }
   let r = get(rows, 0.0)
   let st = to_string(json_get(r, "status", "?"))
   let pf = to_string(json_get(r, "p_final", ""))
   if pf == "" then { return "🎲 Карточка прогноза #" + to_string(forecast_id) + ": статус " + st + " — вероятность не опубликована (причина в gated-событиях)" }
-  return "🎲 Карточка прогноза #" + to_string(forecast_id) + ": p=" + pf + " — " + to_string(json_get(r, "kent_label", "")) + ", проверка " + to_string(json_get(r, "resolve_by", "")) + ", статус " + st
+  // #781 OSP-FRESH-2: возраст данных — в шапку карточки (источник —
+  // OSPFreshnessData, мимо LLM-контекста), A.1 #740.
+  return "🎲 Карточка прогноза #" + to_string(forecast_id) + ": p=" + pf + " — " + to_string(json_get(r, "kent_label", "")) + ", проверка " + to_string(json_get(r, "resolve_by", "")) + ", статус " + st + OSPFreshnessCardLine(to_string(json_get(r, "question", "")))
 }
 
 // ═══════════════════════════════════════════════════════════════════════
