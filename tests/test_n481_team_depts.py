@@ -161,7 +161,9 @@ def test_yana_auto_chain_wired_with_recursion_guard():
     yana = open(os.path.join(REPO_ROOT, "dept", "yana.mlog"), encoding="utf-8").read()
     assert "TeamYanaMultiDomain(query)" in yana
     assert "TeamStackActive() == false" in yana, "гвард двойного вложения обязателен"
-    assert "ExecuteChain(chain_depts, query, chat_id)" in yana, "реиспользуется существующий /chain"
+    # #784 SEC-A: query вымыт до ExecuteChain (redact(…,"all"), форма /chain/step)
+    # — реиспользование /chain сохранено, ценз 0.40.x (TAINT_PERSISTENCE).
+    assert "ExecuteChain(chain_depts, redact(query, \"all\"), chat_id)" in yana, "реиспользуется существующий /chain"
     assert "team_auto_chain" in yana, "авто-цепочка видна в audit_log"
 
 
