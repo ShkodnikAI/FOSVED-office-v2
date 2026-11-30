@@ -25,6 +25,11 @@ pattern ChainDispatchDept(dept: String, query: String, chat_id: String) -> Strin
 }
 
 pattern ExecuteChain(dept_chain: String, query: String, chat_id: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let dept_chain = redact(dept_chain, "all")
+  let query = redact(query, "all")
+  let chat_id = redact(chat_id, "all")
   // FO-027: авто-resume — цепочка тех же департаментов, стартовавшая <1 ч назад
   // и имеющая незавершённые степы, продолжается вместо нового запуска
   let resume_rows = query("SELECT chain_id FROM chain_steps WHERE dept_chain = ? AND mode = 'sequential' AND status IN ('pending','failed') AND created_at > datetime('now', '-1 hour') ORDER BY id DESC LIMIT 1", [dept_chain])
@@ -70,7 +75,7 @@ pattern ExecuteChain(dept_chain: String, query: String, chat_id: String) -> Stri
         let step_result = ChainDispatchDept(dept, query, chat_id)
 
         // FO-027: результат ПОСЛЕ вызова (крах между ними возобновляем)
-        let _ = db_execute("UPDATE chain_steps SET status='ok', reply=?, updated_at=datetime('now') WHERE chain_id=? AND step_num=? AND dept=? AND status='pending'", [substring(step_result, 0.0, 20000.0), chain_id, count, dept])
+        let _ = db_execute("UPDATE chain_steps SET status='ok', reply=?, updated_at=datetime('now') WHERE chain_id=? AND step_num=? AND dept=? AND status='pending'", [redact(substring(step_result, 0.0, 20000.0), "all"), chain_id, count, dept])
 
         // If individual result is long, send as separate report
         if length(redact(step_result, "all")) > 800.0 then {  // №806/B1
@@ -108,6 +113,12 @@ pattern ExecuteChain(dept_chain: String, query: String, chat_id: String) -> Stri
 // Используется авто-resume (<1 ч, ExecuteChain) и /chain continue <chain_id>.
 // ═══════════════════════════════════════════════════════════════════════
 pattern ResumeChainSteps(chain_id: String, dept_chain: String, query: String, chat_id: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let chain_id = redact(chain_id, "all")
+  let dept_chain = redact(dept_chain, "all")
+  let query = redact(query, "all")
+  let chat_id = redact(chat_id, "all")
   let _ = AuditLog("chain_resume", "system", "chain: " + chain_id)
   let rows = query("SELECT step_num, dept, status, reply, input_hash FROM chain_steps WHERE chain_id = ? ORDER BY step_num", [chain_id])
   if to_string(rows) == "()" or length(rows) == 0.0 then {
@@ -133,7 +144,7 @@ pattern ResumeChainSteps(chain_id: String, dept_chain: String, query: String, ch
       let reran = reran + 1.0
       let _ = db_execute("UPDATE chain_steps SET status='pending', input_hash=?, updated_at=datetime('now') WHERE chain_id=? AND step_num=? AND dept=?", [h, chain_id, step_num, dept])
       let rerun_result = ChainDispatchDept(dept, query, chat_id)
-      let _ = db_execute("UPDATE chain_steps SET status='ok', reply=?, updated_at=datetime('now') WHERE chain_id=? AND step_num=? AND dept=? AND status='pending'", [substring(rerun_result, 0.0, 20000.0), chain_id, step_num, dept])
+      let _ = db_execute("UPDATE chain_steps SET status='ok', reply=?, updated_at=datetime('now') WHERE chain_id=? AND step_num=? AND dept=? AND status='pending'", [redact(substring(rerun_result, 0.0, 20000.0), "all"), chain_id, step_num, dept])
       let results = results + "\n\n=== " + dept + " === (переисполнено)\n" + rerun_result
     }
   }

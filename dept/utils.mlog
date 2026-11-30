@@ -458,6 +458,10 @@ pattern TavilyCacheTtlMin() -> Float {
 // вызывающий сам решает, как честно деградировать, но молчать о бюджете
 // не может: строка-маркер обязательна к отображению в отчёте.
 pattern TavilySearch(query: String, dept: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let query = redact(query, "all")
+  let dept = redact(dept, "all")
   let _ = TryVal(try db_execute("CREATE TABLE IF NOT EXISTS tavily_usage (day TEXT, dept TEXT, hits INTEGER DEFAULT 0, PRIMARY KEY (day, dept))", []))
   let _ = TryVal(try db_execute("CREATE TABLE IF NOT EXISTS tavily_cache (key TEXT PRIMARY KEY, response TEXT, created_at TEXT)", []))
   // 1) кэш ответа по запросу: повтор того же вопроса не тратит кредит
@@ -482,7 +486,7 @@ pattern TavilySearch(query: String, dept: String) -> String {
   // irreversible-sink и требует одноразовый грант, на каждый поиск
   // недопустимо: шум аудита)
   let _ = TryVal(try db_execute("INSERT INTO tavily_usage (day, dept, hits) VALUES (date('now'), ?1, 1) ON CONFLICT (day, dept) DO UPDATE SET hits = hits + 1", [dept]))
-  let _ = TryVal(try db_execute("INSERT INTO tavily_cache (key, response, created_at) VALUES (?1, ?2, datetime('now')) ON CONFLICT (key) DO UPDATE SET response = ?2, created_at = datetime('now')", [ckey, to_string(response)]))
+  let _ = TryVal(try db_execute("INSERT INTO tavily_cache (key, response, created_at) VALUES (?1, ?2, datetime('now')) ON CONFLICT (key) DO UPDATE SET response = ?2, created_at = datetime('now')", [ckey, redact(to_string(response), "all")]))
   return to_string(response)
 }
 

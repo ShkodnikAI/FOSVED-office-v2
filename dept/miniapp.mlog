@@ -143,6 +143,11 @@ pattern RatingKeyboard(rid: String, voted: String) -> String {
 
 // №587 A.2: короткий ответ отдела с кнопками оценки (dept известен)
 pattern SendTelegramReplyRatings(chat_id: String, text: String, dept: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let chat_id = redact(chat_id, "all")
+  let text = redact(text, "all")
+  let dept = redact(dept, "all")
   let _ = InitDB()
   let enabled = RateButtonsEnabled()
   if enabled == "off" then { return SendTelegramReply(chat_id, text) }
@@ -154,12 +159,19 @@ pattern SendTelegramReplyRatings(chat_id: String, text: String, dept: String) ->
   // error — ответ отдела терялся после успешной генерации. Ряд оценки — best-effort.
   if to_string(result) == "()" then { return "()" }
   let mid = to_float(json_get(parse_json(to_string(result)), "result.message_id", "0"))
-  let _ = db_execute("UPDATE reply_ratings SET message_id = ?1 WHERE id = ?2", [mid, rid])
+  let _ = db_execute("UPDATE reply_ratings SET message_id = ?1 WHERE id = ?2", [to_float(redact(to_string(mid), "all")), redact(rid, "all")])
   return result
 }
 
 // №587 A.2: прикрепить ряд оценки к уже отправленному сообщению (yana/admin)
 pattern AttachRatingRow(chat_id: String, message_id: String, dept: String, kind: String, ref_id: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let chat_id = redact(chat_id, "all")
+  let message_id = redact(message_id, "all")
+  let dept = redact(dept, "all")
+  let kind = redact(kind, "all")
+  let ref_id = redact(ref_id, "all")
   let enabled = RateButtonsEnabled()
   if enabled == "off" then { return "off" }
   let rid = RatingRowCreate(dept, kind, ref_id, chat_id)
@@ -175,6 +187,10 @@ pattern SendReportMiniAppMessage(token: String, chat_id: String, text: String, m
   // SINK_CLEARANCE; проба: обычный текст не искажается)
   let text = redact(text, "all")
   let dept = redact(dept, "all")
+  // #784 SEC-A ст.2б: chat_id и miniapp_url (render-URL/doc_id — пробы:
+  // выживает точным равенством, числовые id не маскируются)
+  let chat_id = redact(chat_id, "all")
+  let miniapp_url = redact(miniapp_url, "all")
   if RateButtonsEnabled() == "off" then {
     let body = json_encode({chat_id: to_float(chat_id), text: text, reply_markup: {inline_keyboard: [[{text: "Открыть отчёт", web_app: { url: miniapp_url }}]]}})
     return TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
@@ -185,7 +201,7 @@ pattern SendReportMiniAppMessage(token: String, chat_id: String, text: String, m
   // №603 (слой 3): отказ Telegram — ряд оценки не прикрепляется, без crash
   if to_string(result) == "()" then { return "()" }
   let mid = to_float(json_get(parse_json(to_string(result)), "result.message_id", "0"))
-  let _ = db_execute("UPDATE reply_ratings SET message_id = ?1 WHERE id = ?2", [mid, rt_rid])
+  let _ = db_execute("UPDATE reply_ratings SET message_id = ?1 WHERE id = ?2", [to_float(redact(to_string(mid), "all")), redact(rt_rid, "all")])
   return result
 }
 
@@ -274,7 +290,9 @@ pattern SendReport(reply: String, dept: String, query: String, confidence: Strin
       // №587 A.2: ряд оценки вторым рядом под кнопкой отчёта (если rate_buttons on)
       let _ = SendReportMiniAppMessage(token, chat_id, short_with_dept, miniapp_url, dept, doc_id)
     } else {
-      let file_body = json_encode({doc_id: doc_id, chat_id: chat_id, caption: short_with_dept})
+      // #784 SEC-A ст.2б: file-ветка — поля моются до стока (ценз 0.40.x;
+      // пробы: doc_id/chat_id-числа не маскируются, caption не искажается)
+      let file_body = json_encode({doc_id: redact(doc_id, "all"), chat_id: redact(chat_id, "all"), caption: redact(short_with_dept, "all")})
       let file_res = TryVal(try http_post("http://127.0.0.1:4000/tg-send-report-file", file_body, "application/json"))
       if to_string(file_res) == "()" then {
         let _ = SendTelegramReply(chat_id, short_with_dept)
