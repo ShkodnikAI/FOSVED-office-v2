@@ -224,10 +224,55 @@ class BaselineTightened(unittest.TestCase):
         ]
         total = self._fam("TOTAL")
         self.assertEqual(total, sum(fams), "TOTAL != сумме семейств в эталоне")
-        self.assertEqual(total, 289, "TOTAL должен быть 289 (стадия 1 #784)")
+        self.assertEqual(total, 204, "TOTAL должен быть 204 (ст.2а #784)")
 
     def test_untrusted_egress_tightened(self):
-        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 30)
+        # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14
+        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 14)
+
+
+class SharedSinkSanitize(unittest.TestCase):
+    """Ст.2а (#784): пять общих стоковых паттернов моются на входе (Store-форма).
+
+    Мутационная проверка: снятие любого redact возвращает находки ценза —
+    соответствующий assert валится.
+    """
+
+    def test_send_telegram_reply_washes_text(self):
+        app = read(APP)
+        self.assertIn(
+            'json_encode({chat_id: to_float(chat_id), text: redact(text, "all")})',
+            app, "SendTelegramReply должен мыть текст до sendMessage")
+
+    def test_send_voice_reply_washes_text_at_entry(self):
+        u = read(os.path.join(REPO_ROOT, "dept", "utils.mlog"))
+        self.assertIn(
+            'pattern SendVoiceReply(chat_id: String, text: String, dept: String) -> String {\n'
+            '  // #784 SEC-A ст.2: текст моется на входе',
+            u, "SendVoiceReply должен мыть текст на входе (TTS-тело + длины AuditLog)")
+
+    def test_audit_log_washes_dept_details(self):
+        u = read(os.path.join(REPO_ROOT, "dept", "utils.mlog"))
+        self.assertIn(
+            'escape_json(redact(dept, "all")), escape_json(redact(details, "all"))',
+            u, "AuditLog должен мыть dept/details до INSERT")
+
+    def test_record_assistant_washes_text_dept(self):
+        app = read(APP)
+        self.assertIn(
+            'pattern RecordAssistantMessage(chat_id: String, dept: String, text: String) -> String {\n'
+            '  // #784 SEC-A ст.2',
+            app, "RecordAssistantMessage должен мыть text/dept на входе")
+        self.assertIn(
+            'let text = redact(text, "all")\n  let dept = redact(dept, "all")',
+            app, "RecordAssistantMessage: редкие мойки text+dept отсутствуют")
+
+    def test_miniapp_message_washes_text_dept(self):
+        m = read(os.path.join(REPO_ROOT, "dept", "miniapp.mlog"))
+        self.assertIn(
+            'let text = redact(text, "all")\n  let dept = redact(dept, "all")',
+            m, "SendReportMiniAppMessage должен мыть text/dept до стоков")
+
 
 
 if __name__ == "__main__":

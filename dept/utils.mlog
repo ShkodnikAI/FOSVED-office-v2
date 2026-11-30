@@ -5,7 +5,8 @@
 pattern AuditLog(action: String, dept: String, details: String) -> String {
   // №312: литеральный SQL + параметры (была конкатенация — SQL-инъекция;
   // escape_json сохранён для идентичности формата хранения)
-  db_execute("INSERT INTO audit_log (action, actor, dept, details, status) VALUES (?, 'system', ?, ?, 'ok')", [escape_json(action), escape_json(dept), escape_json(details)])
+  // #784 SEC-A ст.2: красящие поля моются до стока (ценз 0.40.x, SINK_CLEARANCE)
+  db_execute("INSERT INTO audit_log (action, actor, dept, details, status) VALUES (?, 'system', ?, ?, 'ok')", [escape_json(action), escape_json(redact(dept, "all")), escape_json(redact(details, "all"))])
   return "ok"
 }
 
@@ -276,6 +277,9 @@ pattern SearchArchive(query_text: String) -> String {
 // ── TTS helper — send voice reply if voice is enabled ───────────────
 // Max 1000 chars for TTS. Longer text is truncated with a note.
 pattern SendVoiceReply(chat_id: String, text: String, dept: String) -> String {
+  // #784 SEC-A ст.2: текст моется на входе — TTS-тело и длины в AuditLog
+  // чисты от тэйнта источника (ценз 0.40.x, PII_EGRESS + SINK_CLEARANCE)
+  let text = redact(text, "all")
   let voice_on = kv_get("voice_enabled")
   if voice_on != "true" then { return "" }
   if length(text) < 5.0 then { return "" }

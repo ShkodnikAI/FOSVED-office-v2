@@ -622,6 +622,10 @@ pattern RecordUserMessage(chat_id: String, dept: String, text: String) -> String
 }
 
 pattern RecordAssistantMessage(chat_id: String, dept: String, text: String) -> String {
+  // #784 SEC-A ст.2: текст и dept моются до стока (ценз 0.40.x; проба:
+  // обычный текст не искажается — диалог владельца читаем, ПДн-паттерны моются)
+  let text = redact(text, "all")
+  let dept = redact(dept, "all")
   db_execute("INSERT INTO dialog_history (chat_id, role, dept, content) VALUES (?1, 'assistant', ?2, ?3)", [chat_id, dept, text])
   let _ = SaveDialogV2(chat_id, "assistant", dept, text)
   return "ok"
@@ -640,7 +644,9 @@ pattern SaveDialogV2(session_id: String, role: String, dept: String, content: St
 
 pattern SendTelegramReply(chat_id: String, text: String) -> String {
   let token = TgToken()
-  let body = json_encode({chat_id: to_float(chat_id), text: text})
+  // #784 SEC-A ст.2: текст моется до стока (ценз 0.40.x, PII_EGRESS;
+  // проба: обычный текст не искажается, числовой chat_id не маскируется)
+  let body = json_encode({chat_id: to_float(chat_id), text: redact(text, "all")})
   let result = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
   return result
 }
