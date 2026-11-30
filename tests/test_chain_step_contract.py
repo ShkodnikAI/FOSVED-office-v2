@@ -115,8 +115,10 @@ def _harness(port, route_text):
 def _mutated_route():
     """Мутация по наряду: вернуть СТАРЫЙ контракт respond(result)."""
     route = _extract_route()
+    # #784 SEC-A: ответ /chain/step — redact(json_encode(…), "all") (ценз 0.40.x,
+    # HTML-ось); контракт JSON {result} (#542) сохранён — json_encode внутри redact.
     mutated = route.replace(
-        'return respond("200 " + json_encode({result: result}))',
+        'return respond("200 " + redact(json_encode({result: result}), "all"))',
         "return respond(result)")
     assert mutated != route, "мутация не применилась — старой строки нет?"
     return mutated
@@ -187,9 +189,13 @@ class _Serve:
 # ── Статические гварды контракта ─────────────────────────────────────────
 
 def test_app_mlog_chain_step_returns_json():
-    """A.1: маршрут отвечает respond("200 " + json_encode({result: result}))."""
+    """A.1: маршрут отвечает respond("200 " + redact(json_encode({result: …}), "all")).
+
+    #784 SEC-A: json_encode внутри redact — контракт JSON {result} (#542)
+    сохранён, красящий контент моется до ответа (ценз 0.40.x, HTML-ось).
+    """
     route = _extract_route()
-    assert 'respond("200 " + json_encode({result: result}))' in route, (
+    assert 'respond("200 " + redact(json_encode({result: result}), "all"))' in route, (
         "маршрут /chain/step в app.mlog не отдаёт JSON {result} — "
         "регрессия к сырому тексту (причина #542 факт 1)")
 
