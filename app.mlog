@@ -902,7 +902,7 @@ pattern CheckRateLimit(provider: String) -> String {
 
 pattern RecordRateLimitCall(provider: String) -> String {
   let _ = db_execute("INSERT INTO rate_limits (provider, created_at) VALUES (?, datetime('now'))", [provider])
-  let _ = TryVal(try db_execute("DELETE FROM rate_limits WHERE created_at < datetime('now', '-2 minutes')", []))
+  let _ = TryVal(try db_execute_with_grant(grant_issue("db:delete:rate_limits", 3600.0, "once"), "DELETE FROM rate_limits WHERE created_at < datetime('now', '-2 minutes')", []))
   return "ok"
 }
 
@@ -2039,7 +2039,7 @@ pattern NightSlot() -> String {
   if phase_fail > 0.0 then {
     night_status = "partial (недоступно фаз: " + to_string(to_int(phase_fail)) + ")"
   }
-  kv_set("admin_night_summary", result)
+  kv_set("admin_night_summary", redact(result, "all"))
 
   let frows = TryVal(try query("SELECT COUNT(*) as cnt FROM admin_findings WHERE status='open'", []))
   let mut findings_open = 0.0
@@ -2115,7 +2115,7 @@ mlogserver {
   route "/" method=GET {
     // №422: чтение как в /version — без try (try оборачивает в TryResult,
     // to_string которого замусоривает ответ); VERSION пишет entrypoint до старта
-    return respond("200 Fosved Office v2 alive [" + trim(read_file("VERSION")) + "]")
+    return respond("200 Fosved Office v2 alive [" + escape_html(trim(read_file("VERSION"))) + "]")
   }
 
   route "/health" method=GET {
@@ -2133,7 +2133,7 @@ mlogserver {
     // /schedules/create 2639), Python-сторона — init_db() на буте
     // llm_proxy (proxy/core.py), Flask /health — read-only
     // (proxy/routes_core.py:60, пишет только в память).
-    return respond("200 ok " + trim(read_file("VERSION")))
+    return respond("200 ok " + escape_html(trim(read_file("VERSION"))))
   }
 
   // Version check — call /version to verify deployed code matches git
@@ -2154,7 +2154,7 @@ mlogserver {
       each _d in _dirs { let _n = _n + 1.0 }
       let skills_field = to_string(_n)
     }
-    return respond("200 version=" + trim(read_file("VERSION")) + " anti_format=" + has_anti_format + " skills=" + skills_field)
+    return respond("200 version=" + escape_html(trim(read_file("VERSION"))) + " anti_format=" + has_anti_format + " skills=" + skills_field)
   }
 
   // ============================================================
@@ -2183,7 +2183,7 @@ mlogserver {
     // Сырой текст отдела давал «Expecting value» на проде (#542 факт 1:
     // 33d61ad, 17.10 07:04:15 UTC). json_encode поверх redact-меток —
     // прецедент соседнего JSON-маршрута /lz/telegram (аудит чист).
-    return respond("200 " + json_encode({result: result}))
+    return respond("200 " + redact(json_encode({result: result}), "all"))
   }
 
   // ── №318: LZ→OSP мост — POST /osp/analyze ──────────────────────────────
@@ -2393,7 +2393,7 @@ mlogserver {
     let cmd = "python3 -m http.server"
     if ptype == "ai_office" then { let cmd = "python3 app.py" }
     let result = ForgePreviewUp(project_slug, repo_name, cmd)
-    return respond("<html><head><meta charset='utf-8'></head><body style='font-family:sans-serif;background:#1a1a2e;color:#eee'>" + ForgeEscape(substring(result, 0.0, 500)) + " <a href='/repos/task?task_id=" + task_id + "' style='color:#8ab'>← задача</a></body></html>")
+    return respond("<html><head><meta charset='utf-8'></head><body style='font-family:sans-serif;background:#1a1a2e;color:#eee'>" + ForgeEscape(redact(substring(result, 0.0, 500), "all")) + " <a href='/repos/task?task_id=" + task_id + "' style='color:#8ab'>← задача</a></body></html>")
   }
 
   route "/repos/task/preview-down" method=GET {
@@ -2422,7 +2422,7 @@ mlogserver {
     let name = redact(query_param("name"), "all")
     let files_out = ForgeRepoFiles(name, "main")
     let commits_out = ForgeCommits(name, "20")
-    let html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>" + ForgeEscape(name) + "</title><style>body{background:#EFEAE0;color:#1C1B18;font-family:'IBM Plex Sans',sans-serif;padding:16px;max-width:480px;margin-left:auto}h1,h2{font-family:Newsreader,serif}.panel{background:#FBF8F2;border-radius:8px;padding:12px;margin-bottom:8px}pre{background:#FBF8F2;padding:8px;overflow-x:auto;font-size:12px}</style></head><body><h1>" + ForgeEscape(name) + "</h1><h2>Дерево (main)</h2><div class='panel'><pre>" + ForgeEscape(files_out) + "</pre></div><h2>Коммиты</h2><div class='panel'><pre>" + ForgeEscape(commits_out) + "</pre></div></body></html>"
+    let html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>" + ForgeEscape(name) + "</title><style>body{background:#EFEAE0;color:#1C1B18;font-family:'IBM Plex Sans',sans-serif;padding:16px;max-width:480px;margin-left:auto}h1,h2{font-family:Newsreader,serif}.panel{background:#FBF8F2;border-radius:8px;padding:12px;margin-bottom:8px}pre{background:#FBF8F2;padding:8px;overflow-x:auto;font-size:12px}</style></head><body><h1>" + ForgeEscape(name) + "</h1><h2>Дерево (main)</h2><div class='panel'><pre>" + ForgeEscape(redact(files_out, "all")) + "</pre></div><h2>Коммиты</h2><div class='panel'><pre>" + ForgeEscape(redact(commits_out, "all")) + "</pre></div></body></html>"
     return respond_html(html)
   }
 
@@ -2438,7 +2438,7 @@ mlogserver {
     let vp = ForgeValidPath(path)
     if vp != "ok" then { return respond("400 " + vp) }
     let content = ForgeReadFile(name, refv, path)
-    let html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>" + ForgeEscape(path) + "</title><style>body{background:#EFEAE0;color:#1C1B18;font-family:'IBM Plex Sans',sans-serif;padding:16px;max-width:480px;margin-left:auto}h1{font-family:Newsreader,serif}pre{background:#FBF8F2;padding:8px;overflow-x:auto;font-size:12px;white-space:pre-wrap}</style></head><body><h1>" + ForgeEscape(path) + " @" + ForgeEscape(refv) + "</h1><pre>" + ForgeEscape(content) + "</pre></body></html>"
+    let html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>" + ForgeEscape(path) + "</title><style>body{background:#EFEAE0;color:#1C1B18;font-family:'IBM Plex Sans',sans-serif;padding:16px;max-width:480px;margin-left:auto}h1{font-family:Newsreader,serif}pre{background:#FBF8F2;padding:8px;overflow-x:auto;font-size:12px;white-space:pre-wrap}</style></head><body><h1>" + ForgeEscape(path) + " @" + ForgeEscape(refv) + "</h1><pre>" + ForgeEscape(redact(content, "all")) + "</pre></body></html>"
     return respond_html(html)
   }
 
@@ -2691,7 +2691,7 @@ mlogserver {
     if SecretMatches(secret, "CRON_SECRET") == false then { return respond("403 Forbidden") }
     let jobs = cron_list()
     let registry = SchedulesRegistry()
-    return respond("200 " + json_encode({jobs: jobs, registry: registry}))
+    return respond("200 " + redact(json_encode({jobs: jobs, registry: registry}), "all"))
   }
 
   // Ручной ре-запуск бутстрапа реестра (идемпотентен по target; громкий
@@ -4766,7 +4766,7 @@ pattern WebhookBody() -> String {
       // вымытую строковую форму длины (число redact не меняет)
       if to_float(redact(to_string(length(parts)), "all")) > 1.0 then {
         let dept_chain = trim(get(parts, 0.0))
-        let query = substring(rest, length(dept_chain) + 1.0, length(rest))
+        let query = redact(substring(rest, length(dept_chain) + 1.0, length(rest)), "all")
         let _ = RecordUserMessage(chat_id, "chain", text)
         let _ = AuditLog("chain_start", "system", "chain: " + dept_chain)
         let result = ExecuteChain(dept_chain, query, chat_id)
@@ -5963,8 +5963,8 @@ pattern RouteCandidatesSlot() -> String {
       }
     }
   }
-  kv_set("route_eval_cursor", to_string(max_id))
-  kv_set("route_eval_amb", to_string(amb))
+  kv_set("route_eval_cursor", redact(to_string(max_id), "all"))
+  kv_set("route_eval_amb", redact(to_string(amb), "all"))
   let total = query("SELECT COUNT(*) AS n FROM route_eval_set WHERE version = ''", [])
   let tn = to_float(json_get(get(total, 0.0), "n", "0"))
   if tn >= target or max_id <= cursor then {
