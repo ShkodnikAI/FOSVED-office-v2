@@ -71,7 +71,7 @@
 | Паттерн | Файл:строка | env-переменные | Вид |
 |---|---|---|---|
 | `AdminUaToken` | dept/admin.mlog:440 | `INTERNAL_API_TOKEN` | env_or |
-| `ArchiveChannelId` | dept/utils.mlog:517 | `TELEGRAM_ARCHIVE_CHANNEL_ID` | env |
+| `ArchiveChannelId` | dept/utils.mlog:521 | `TELEGRAM_ARCHIVE_CHANNEL_ID` | env |
 | `AvKey` | dept/utils.mlog:417 | `ALPHAVANTAGE_API_KEY` | env_or |
 | `BridgeCreate` | dept/forge_create_bridge.mlog:21 | `FNP_CUSTOMER`, `FNP_GOAL`, `FNP_NAME`, `FNP_SLUG`, `FNP_TYPE` | env |
 | `CollectNewsSlot` | dept/scheduler.mlog:456 | `CRON_SECRET` | env |
@@ -91,8 +91,8 @@
 | `OSPTelegramSearch` | dept/osp.mlog:1157 | `CRON_SECRET` | env |
 | `OnlinerWarmSlot` | dept/scheduler.mlog:478 | `CRON_SECRET`, `SHOP_ENABLED` | env |
 | `OutboxFlush` | dept/scheduler.mlog:544 | `OWNER_TELEGRAM_ID` | env |
-| `OwnerTelegramId` | dept/utils.mlog:530 | `OWNER_TELEGRAM_ID` | env |
-| `RenderUrl` | dept/utils.mlog:526 | `RENDER_URL` | env_or (#771 B: фолбэк `http://127.0.0.1:10000` — голый env ронял маршрут ENV_NOT_FOUND) |
+| `OwnerTelegramId` | dept/utils.mlog:534 | `OWNER_TELEGRAM_ID` | env |
+| `RenderUrl` | dept/utils.mlog:530 | `RENDER_URL` | env_or (#771 B: фолбэк `http://127.0.0.1:10000` — голый env ронял маршрут ENV_NOT_FOUND) |
 | `ReposAccessToken` | app.mlog:2033 | `CRON_SECRET` | env |
 | `RequireInternalAuth` | app.mlog:825 | `INTERNAL_API_TOKEN` | env_or |
 | `RequireInternalAuth` | dogfood_staging.mlog:620 | `INTERNAL_API_TOKEN` | env_or |
@@ -134,7 +134,7 @@
 | `AdminReplySlot` | dept/scheduler.mlog:436 | http_post |
 | `AdminScan` | dept/admin.mlog:723 | http_get |
 | `AdminTour` | dept/admin.mlog:734 | http_get |
-| `AttachRatingRow` | dept/miniapp.mlog:162 | http_post |
+| `AttachRatingRow` | dept/miniapp.mlog:167 | http_post |
 | `BuildContext` | dogfood_staging.mlog:1021 | http_post |
 | `BuildContext` | dept/context.mlog:9 | http_post |
 | `BuildOSPContext` | dept/osp.mlog:678 | http_post |
@@ -189,7 +189,7 @@
 | `PublishToArchive` | dept/utils.mlog:157 | http_post |
 | `RecallLearnings` | app.mlog:1415 | http_post |
 | `RecallLearnings` | dogfood_staging.mlog:1538 | http_post |
-| `RecordLearning` | app.mlog:1404 | http_post |
+| `RecordLearning` | app.mlog:1438 | http_post |
 | `RecordLearning` | dogfood_staging.mlog:1527 | http_post |
 | `ReleaseGate` | dept/qa.mlog:1408 | send_message |
 | `ReminderCheck` | dept/scheduler.mlog:390 | http_post |
@@ -197,7 +197,7 @@
 | `RenderCardPngViaProxy` | dept/visual.mlog:1048 | http_post |
 | `RenderSvgPdfViaProxy` | dept/visual.mlog:1034 | http_post |
 | `ReposTaskPage` | app.mlog:2669 | respond |
-| `ReviewQueueCard` | app.mlog:697 | http_post |
+| `ReviewQueueCard` | app.mlog:705 | http_post |
 | `ReviewQueueCard` | dogfood_staging.mlog:500 | http_post |
 | `RouteAmbiguous` | dept/route_eval.mlog:99 | http_post |
 | `RunDailyCheck` | dept/legal.mlog:741 | send_message |
@@ -212,11 +212,11 @@
 | `ScanYouTube` | dept/lz.mlog:1151 | http_post |
 | `SendAdminButtons` | dept/admin.mlog:152 | http_post |
 | `SendAdminMessage` | dept/admin.mlog:145 | http_post |
-| `SendReport` | dept/miniapp.mlog:188 | http_post |
-| `SendReportMiniAppMessage` | dept/miniapp.mlog:173 | http_post |
+| `SendReport` | dept/miniapp.mlog:208 | http_post |
+| `SendReportMiniAppMessage` | dept/miniapp.mlog:185 | http_post |
 | `SendTelegramReply` | app.mlog:645 | http_post |
 | `SendTelegramReply` | dogfood_staging.mlog:450 | http_post |
-| `SendTelegramReplyMDV2` | app.mlog:658 | http_post |
+| `SendTelegramReplyMDV2` | app.mlog:661 | http_post |
 | `SendTelegramReplyMDV2` | dogfood_staging.mlog:461 | http_post |
 | `SendTelegramReplyRatings` | dept/miniapp.mlog:145 | http_post |
 | `SendTyping` | app.mlog:663 | http_post |
@@ -226,13 +226,13 @@
 | `SendVoiceReply` | dept/utils.mlog:279 | http_post |
 | `ShopTickSlot` | dept/scheduler.mlog:466 | http_post |
 | `SnapshotToTelegramArchive` | dept/dev.mlog:1208 | send_message |
-| `TavilySearch` | dept/utils.mlog:456 | http_post |
+| `TavilySearch` | dept/utils.mlog:460 | http_post |
 | `UpdateConsensus` | app.mlog:1378 | write_file |
 | `UpdateConsensus` | dogfood_staging.mlog:1504 | write_file |
 | `WebhookBody` | app.mlog:2739 | http_get, http_post, respond, send_message, write_file |
 | `YanaAutoMemorize` | dogfood_staging.mlog:2152 | http_post |
 | `YanaNewsFreshnessBlock` | dept/yana.mlog:212 | http_post |
-| `YanaAutoMemorize` | dept/yana.mlog:405 | http_post |
+| `YanaAutoMemorize` | dept/yana.mlog:511 | http_post |
 | `YanaCheckShop` | dogfood_staging.mlog:2204 | http_post |
 | `YanaCheckShop` | dept/yana.mlog:447 | http_post |
 | `YanaNowInfo` | dogfood_staging.mlog:2095 | http_get |
@@ -262,7 +262,7 @@
 | `AdminUaToken` | `AdminScan` (dept/admin.mlog:723) | http_get | да |
 | `AdminTour` | `AdminTour` (dept/admin.mlog:734) | http_get | **нет** |
 | `AdminUaToken` | `AdminTour` (dept/admin.mlog:734) | http_get | да |
-| `TgToken` | `AttachRatingRow` (dept/miniapp.mlog:162) | http_post | **нет** |
+| `TgToken` | `AttachRatingRow` (dept/miniapp.mlog:167) | http_post | **нет** |
 | `CollectNewsSlot` | `CollectNewsSlot` (dept/scheduler.mlog:456) | http_get | **нет** |
 | `ForgeCreateRepo` | `ForgeCreateRepo` (dept/forge.mlog:119) | http_post | **нет** |
 | `ForgeReposDir` | `ForgeCreateRepo` (dept/forge.mlog:119) | http_post | **нет** |
@@ -310,36 +310,36 @@
 | `NightTickSlot` | `NightTickSlot` (dept/scheduler.mlog:746) | http_get, http_post | **нет** |
 | `OSPTelegramSearch` | `OSPTelegramSearch` (dept/osp.mlog:1157) | http_post | **нет** |
 | `OnlinerWarmSlot` | `OnlinerWarmSlot` (dept/scheduler.mlog:478) | http_post | **нет** |
-| `ArchiveChannelId` | `PublishToArchive` (dept/utils.mlog:517) | http_post | **нет** |
-| `RenderUrl` | `PublishToArchive` (dept/utils.mlog:526) | http_post | **нет** |
+| `ArchiveChannelId` | `PublishToArchive` (dept/utils.mlog:521) | http_post | **нет** |
+| `RenderUrl` | `PublishToArchive` (dept/utils.mlog:530) | http_post | **нет** |
 | `TgToken` | `PublishToArchive` (dept/utils.mlog:401) | http_post | **нет** |
 | `ReposTaskPage` | `ReposTaskPage` (app.mlog:2669) | respond | да |
-| `ReviewQueueCard` | `ReviewQueueCard` (app.mlog:697) | http_post | **нет** |
-| `SendTelegramReply` | `ReviewQueueCard` (app.mlog:697) | http_post | **нет** |
-| `TgToken` | `ReviewQueueCard` (app.mlog:697) | http_post | **нет** |
+| `ReviewQueueCard` | `ReviewQueueCard` (app.mlog:705) | http_post | **нет** |
+| `SendTelegramReply` | `ReviewQueueCard` (app.mlog:705) | http_post | **нет** |
+| `TgToken` | `ReviewQueueCard` (app.mlog:705) | http_post | **нет** |
 | `ReviewQueueCard` | `ReviewQueueCard` (dogfood_staging.mlog:500) | http_post | **нет** |
 | `SendTelegramReply` | `ReviewQueueCard` (dogfood_staging.mlog:500) | http_post | **нет** |
 | `TgToken` | `SendAdminButtons` (dept/admin.mlog:152) | http_post | **нет** |
 | `TgToken` | `SendAdminMessage` (dept/admin.mlog:145) | http_post | **нет** |
-| `RenderUrl` | `SendReport` (dept/miniapp.mlog:188) | http_post | **нет** |
-| `SendTelegramReply` | `SendReport` (dept/miniapp.mlog:645) | http_post | **нет** |
-| `SendTelegramReplyMDV2` | `SendReport` (dept/miniapp.mlog:658) | http_post | **нет** |
-| `TgToken` | `SendReport` (dept/miniapp.mlog:188) | http_post | **нет** |
+| `RenderUrl` | `SendReport` (dept/miniapp.mlog:208) | http_post | **нет** |
+| `SendTelegramReply` | `SendReport` (dept/miniapp.mlog:208) | http_post | **нет** |
+| `SendTelegramReplyMDV2` | `SendReport` (dept/miniapp.mlog:208) | http_post | **нет** |
+| `TgToken` | `SendReport` (dept/miniapp.mlog:208) | http_post | **нет** |
 | `SendTelegramReply` | `SendTelegramReply` (app.mlog:645) | http_post | **нет** |
 | `TgToken` | `SendTelegramReply` (app.mlog:645) | http_post | **нет** |
 | `SendTelegramReply` | `SendTelegramReply` (dogfood_staging.mlog:450) | http_post | **нет** |
-| `SendTelegramReplyMDV2` | `SendTelegramReplyMDV2` (app.mlog:658) | http_post | **нет** |
-| `TgToken` | `SendTelegramReplyMDV2` (app.mlog:658) | http_post | **нет** |
+| `SendTelegramReplyMDV2` | `SendTelegramReplyMDV2` (app.mlog:661) | http_post | **нет** |
+| `TgToken` | `SendTelegramReplyMDV2` (app.mlog:661) | http_post | **нет** |
 | `SendTelegramReplyMDV2` | `SendTelegramReplyMDV2` (dogfood_staging.mlog:461) | http_post | **нет** |
-| `SendTelegramReply` | `SendTelegramReplyRatings` (dept/miniapp.mlog:645) | http_post | **нет** |
+| `SendTelegramReply` | `SendTelegramReplyRatings` (dept/miniapp.mlog:145) | http_post | **нет** |
 | `TgToken` | `SendTelegramReplyRatings` (dept/miniapp.mlog:145) | http_post | **нет** |
 | `SendTyping` | `SendTyping` (app.mlog:663) | http_post | **нет** |
 | `TgToken` | `SendTyping` (app.mlog:663) | http_post | **нет** |
 | `SendTyping` | `SendTyping` (dogfood_staging.mlog:483) | http_post | **нет** |
 | `ShopTickSlot` | `ShopTickSlot` (dept/scheduler.mlog:466) | http_post | **нет** |
-| `TavilyCacheTtlMin` | `TavilySearch` (dept/utils.mlog:456) | http_post | **нет** |
-| `TavilyDailyBudget` | `TavilySearch` (dept/utils.mlog:456) | http_post | **нет** |
-| `TavilyKey` | `TavilySearch` (dept/utils.mlog:408) | http_post | **нет** |
+| `TavilyCacheTtlMin` | `TavilySearch` (dept/utils.mlog:460) | http_post | **нет** |
+| `TavilyDailyBudget` | `TavilySearch` (dept/utils.mlog:460) | http_post | **нет** |
+| `TavilyKey` | `TavilySearch` (dept/utils.mlog:460) | http_post | **нет** |
 | `AdminBuild` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `AdminProposals` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `AdminTour` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | **нет** |
@@ -359,7 +359,7 @@
 | `LZAllScan` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `LZDeepResearcherProfile` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `LZDeepScan` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `ReviewQueueCard` | `WebhookBody` (app.mlog:697) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `ReviewQueueCard` | `WebhookBody` (app.mlog:705) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `SendTelegramReply` | `WebhookBody` (app.mlog:645) | http_get, http_post, respond, send_message, write_file | да |
 | `SendTyping` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | да |
 | `TgToken` | `WebhookBody` (app.mlog:2739) | http_get, http_post, respond, send_message, write_file | **нет** |
@@ -503,11 +503,11 @@ dept/utils.mlog:473, `json_encode({api_key: …})`) — легальный ст�
 | Шов | Файл:строка | env | Основные стоки (полный список — §2.5/JSON) |
 |---|---|---|---|
 | `TgToken` | dept/utils.mlog:401 | `TELEGRAM_BOT_TOKEN` | 18 стоков (§4) |
-| `TavilyKey` | dept/utils.mlog:408 | `TAVILY_API_KEY` | `TavilySearch` (тело POST), `LZFactpack`, `BuildOSPContext`, `HandleLZ`, `WebhookBody` |
+| `TavilyKey` | dept/utils.mlog:460 | `TAVILY_API_KEY` | `TavilySearch` (тело POST), `LZFactpack`, `BuildOSPContext`, `HandleLZ`, `WebhookBody` |
 | `AvKey` | dept/utils.mlog:417 | `ALPHAVANTAGE_API_KEY` | только presence-check (значение не уходит) |
-| `ArchiveChannelId` | dept/utils.mlog:517 | `TELEGRAM_ARCHIVE_CHANNEL_ID` | `PublishToArchive`, `SendReport`, … |
-| `RenderUrl` | dept/utils.mlog:526 | `RENDER_URL` | `PublishToArchive`, `SendReport`, … (ссылки в сообщениях; #771 B — env_or с фолбэком) |
-| `OwnerTelegramId` | dept/utils.mlog:530 | `OWNER_TELEGRAM_ID` | `AdminReplySlot`, `ForgeGateSend`, `LzDailySlot`, `MorningBrief`, … |
+| `ArchiveChannelId` | dept/utils.mlog:521 | `TELEGRAM_ARCHIVE_CHANNEL_ID` | `PublishToArchive`, `SendReport`, … |
+| `RenderUrl` | dept/utils.mlog:530 | `RENDER_URL` | `PublishToArchive`, `SendReport`, … (ссылки в сообщениях; #771 B — env_or с фолбэком) |
+| `OwnerTelegramId` | dept/utils.mlog:534 | `OWNER_TELEGRAM_ID` | `AdminReplySlot`, `ForgeGateSend`, `LzDailySlot`, `MorningBrief`, … |
 | `LZLlm` | dept/lz_seam.mlog:16 | — (вывод LLM) | `HandleLZ`, `LZInflectionDetect`, `WebhookBody` |
 
 Машинная метрика: **187** паттернов-источников (из 215) достигают стока в другом
