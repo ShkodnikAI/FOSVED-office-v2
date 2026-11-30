@@ -224,11 +224,11 @@ class BaselineTightened(unittest.TestCase):
         ]
         total = self._fam("TOTAL")
         self.assertEqual(total, sum(fams), "TOTAL != сумме семейств в эталоне")
-        self.assertEqual(total, 204, "TOTAL должен быть 204 (ст.2а #784)")
+        self.assertEqual(total, 150, "TOTAL должен быть 150 (ст.2б #784)")
 
     def test_untrusted_egress_tightened(self):
         # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14
-        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 14)
+        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 9)
 
 
 class SharedSinkSanitize(unittest.TestCase):
@@ -272,6 +272,50 @@ class SharedSinkSanitize(unittest.TestCase):
         self.assertIn(
             'let text = redact(text, "all")\n  let dept = redact(dept, "all")',
             m, "SendReportMiniAppMessage должен мыть text/dept до стоков")
+
+
+
+class Stage2bSanitize(unittest.TestCase):
+    """Ст.2б (#784): данные-находки моются Store-формой (вход паттерна /
+    call-сайт). Мутационная проверка: снятие redact возвращает находки."""
+
+    def _contains(self, path, needle):
+        return needle in open(os.path.join(REPO_ROOT, path), encoding="utf-8").read()
+
+    def test_mdv2_washes_text_chat_id(self):
+        self.assertTrue(self._contains("app.mlog",
+            'pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {\n'
+            '  let token = TgToken()\n'
+            '  // #784 SEC-A ст.2б: текст и chat_id моются на входе'),
+            "MDV2 должен мыть text/chat_id на входе")
+
+    def test_send_report_file_branch_washes_body(self):
+        self.assertTrue(self._contains("dept/miniapp.mlog",
+            'json_encode({doc_id: redact(doc_id, "all"), chat_id: redact(chat_id, "all"), caption: redact(short_with_dept, "all")})'),
+            "file-ветка SendReport должна мыть doc_id/chat_id/caption")
+
+    def test_send_telegram_reply_washes_chat_id(self):
+        self.assertTrue(self._contains("app.mlog",
+            'pattern SendTelegramReply(chat_id: String, text: String) -> String {\n'
+            '  let token = TgToken()\n'
+            '  // #784 SEC-A ст.2б: chat_id моется на входе'),
+            "SendTelegramReply должен мыть chat_id на входе")
+
+    def test_card_seam_verdict_washes_reply(self):
+        self.assertTrue(self._contains("dept/card.mlog",
+            'pattern CardSeamVerdict(dept: String, reply: String, cost: Float) -> String {\n'
+            '  // #784 SEC-A ст.2б: reply моется на входе'),
+            "CardSeamVerdict должен мыть reply на входе")
+
+    def test_chain_steps_washes_reply(self):
+        self.assertTrue(self._contains("dept/chain.mlog",
+            '[redact(substring(step_result, 0.0, 20000.0), "all"), chain_id, count, dept]'),
+            "chain_steps UPDATE должен мыть reply степа")
+
+    def test_tavily_cache_washes_response(self):
+        self.assertTrue(self._contains("dept/utils.mlog",
+            '[ckey, redact(to_string(response), "all")]'),
+            "Tavily-кэш должен мыть ответ до INSERT")
 
 
 

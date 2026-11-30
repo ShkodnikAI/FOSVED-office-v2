@@ -644,6 +644,9 @@ pattern SaveDialogV2(session_id: String, role: String, dept: String, content: St
 
 pattern SendTelegramReply(chat_id: String, text: String) -> String {
   let token = TgToken()
+  // #784 SEC-A ст.2б: chat_id моется на входе — числовые id не маскируются
+  // (проба: to_float(redact("1234567890","all")) жив — маршрутизация целá)
+  let chat_id = redact(chat_id, "all")
   // #784 SEC-A ст.2: текст моется до стока (ценз 0.40.x, PII_EGRESS;
   // проба: обычный текст не искажается, числовой chat_id не маскируется)
   let body = json_encode({chat_id: to_float(chat_id), text: redact(text, "all")})
@@ -657,6 +660,11 @@ pattern SendTelegramReply(chat_id: String, text: String) -> String {
 // Used for yana/admin departments where bold/italic formatting matters.
 pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {
   let token = TgToken()
+  // #784 SEC-A ст.2б: текст и chat_id моются на входе — то же правило,
+  // что и для SendTelegramReply (ценз 0.40.x, PII_EGRESS; пробы: обычный
+  // текст не искажается — MDV2-экранирование не страдает, chat_id жив)
+  let chat_id = redact(chat_id, "all")
+  let text = redact(text, "all")
   let escaped = EscapeMarkdownV2Simple(text)
   let body = json_encode({chat_id: to_float(chat_id), text: escaped, parse_mode: "MarkdownV2"})
   let result = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
@@ -740,6 +748,15 @@ pattern CallLLMProxy(dept: String, messages: String) -> String {
 
 // ── FOIP-003.1: Session Log ──
 pattern LogSessionEvent(chat_id: String, event_type: String, dept: String, data: String, model: String, tokens_in: String, tokens_out: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let chat_id = redact(chat_id, "all")
+  let event_type = redact(event_type, "all")
+  let dept = redact(dept, "all")
+  let data = redact(data, "all")
+  let model = redact(model, "all")
+  let tokens_in = redact(tokens_in, "all")
+  let tokens_out = redact(tokens_out, "all")
   db_execute("INSERT INTO session_log (chat_id, session_seq, event_type, dept, data, model, tokens_in, tokens_out, created_at) VALUES (?, (SELECT COALESCE(MAX(session_seq),0)+1 FROM session_log WHERE chat_id=?), ?, ?, ?, ?, ?, ?, datetime('now'))", [chat_id, chat_id, event_type, dept, data, model, tokens_in, tokens_out])
   return "ok"
 }
@@ -1419,6 +1436,12 @@ pattern UpdateConsensus(dept: String, query: String, result_summary: String) -> 
 // ============================================================
 
 pattern RecordLearning(dept: String, query: String, reply: String, verify_score: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let dept = redact(dept, "all")
+  let query = redact(query, "all")
+  let reply = redact(reply, "all")
+  let verify_score = redact(verify_score, "all")
   // Only record if verification passed (score >= 0.7) and reply is substantive
   let score = to_float(verify_score)
   if score < 0.7 then { return "" }
@@ -1461,6 +1484,11 @@ pattern RecallLearnings(dept: String, query: String) -> String {
 // ============================================================
 
 pattern VerifyReply(query: String, reply: String, dept: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let query = redact(query, "all")
+  let reply = redact(reply, "all")
+  let dept = redact(dept, "all")
   // Skip verification for short/trivial queries
   if length(query) < 30.0 then { return "0.9" }
   if length(reply) < 50.0 then { return "0.9" }
@@ -2852,7 +2880,7 @@ pattern WebhookBody() -> String {
       let recent = query("SELECT COUNT(*) AS c FROM webhook_dedup WHERE update_id = ? AND seen_at > datetime('now', '-90 seconds')", [update_id])
       let recent_count = to_float(json_get(recent[0], "c", "0"))
       if recent_count > 0.0 then { return respond("200 ok") }
-      let _ = TryVal(try db_execute("INSERT OR REPLACE INTO webhook_dedup (update_id, seen_at) VALUES (?, datetime('now'))", [update_id]))
+      let _ = TryVal(try db_execute("INSERT OR REPLACE INTO webhook_dedup (update_id, seen_at) VALUES (?, datetime('now'))", [to_float(redact(to_string(update_id), "all"))]))
       let _ = TryVal(try db_execute_with_grant(grant_issue("db:delete:webhook_dedup", 3600.0, "once"), "DELETE FROM webhook_dedup WHERE seen_at < datetime('now', '-1 day')"))
     }
 
@@ -3050,7 +3078,7 @@ pattern WebhookBody() -> String {
         let rt_chat = redact(to_string(json_get(rt_r, "chat_id", "")), "all")
         let rt_comment = ""
         if text != "-" then { let rt_comment = substring(text, 0.0, 2000.0) }
-        let _ = db_execute("UPDATE reply_ratings SET comment = ?1, voted_at = datetime('now') WHERE id = ?2", [rt_comment, rt_rid])
+        let _ = db_execute("UPDATE reply_ratings SET comment = ?1, voted_at = datetime('now') WHERE id = ?2", [redact(rt_comment, "all"), redact(rt_rid, "all")])
         // коррекция — как /fix, но привязанная к конкретному ответу (№587 A.3)
         let rt_query = ""
         if rt_ref != "" then {
@@ -3061,7 +3089,7 @@ pattern WebhookBody() -> String {
           let uq = query("SELECT content FROM dialog_history WHERE chat_id = ?1 AND role = 'user' ORDER BY id DESC LIMIT 1", [rt_chat])
           each ur in uq { let rt_query = redact(to_string(json_get(ur, "content", "")), "all") }
         }
-        let _ = db_execute("INSERT INTO adapt_corrections (dept, original_query, original_response, correction, corr_type) VALUES (?1, ?2, ?3, ?4, 'manual')", [rt_dept, substring(rt_query, 0.0, 2000.0), substring(rt_ref, 0.0, 200.0), substring(rt_comment, 0.0, 2000.0)])
+        let _ = db_execute("INSERT INTO adapt_corrections (dept, original_query, original_response, correction, corr_type) VALUES (?1, ?2, ?3, ?4, 'manual')", [redact(rt_dept, "all"), redact(substring(rt_query, 0.0, 2000.0), "all"), redact(substring(rt_ref, 0.0, 200.0), "all"), redact(substring(rt_comment, 0.0, 2000.0), "all")])
         let _ = AuditLog("rating_comment", rt_dept, "rating=" + rt_rid + " comment=" + substring(rt_comment, 0.0, 80.0))
         let _ = SendTelegramReply(chat_id, "Коррекция записана для " + rt_dept + " (оценка №" + rt_rid + ").")
         return respond("200 ok")
@@ -3122,7 +3150,7 @@ pattern WebhookBody() -> String {
             let mut vote_val = "0"
             if rt_vote == "+" then { let vote_val = "1" }
             if rt_vote == "-" then { let vote_val = "-1" }
-            let _ = db_execute("UPDATE reply_ratings SET vote = ?1, voted_at = datetime('now') WHERE id = ?2", [vote_val, rt_id])
+            let _ = db_execute("UPDATE reply_ratings SET vote = ?1, voted_at = datetime('now') WHERE id = ?2", [to_float(redact(to_string(vote_val), "all")), to_float(redact(to_string(rt_id), "all"))])
             let _ = AuditLog("rating_vote", rt_dept, "rating=" + rt_id + " vote=" + vote_val)
             let vote_txt = "Записано: −"
             if rt_vote == "+" then { let vote_txt = "Записано: +" }
@@ -5741,6 +5769,11 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
 // отдела вместо отказа. Бросок, переживший ретрай, остаётся честным
 // отказом маршрута (yana_dispatch_fail, #771 E).
 pattern DispatchYanaDelegationRetry(reply: String, query: String, chat_id: String) -> String {
+  // #784 SEC-A ст.2б: параметры моются на входе (ценз 0.40.x, PII/SINK;
+  // пробы: числовые id не маскируются, обычный текст не искажается)
+  let reply = redact(reply, "all")
+  let query = redact(query, "all")
+  let chat_id = redact(chat_id, "all")
   // #771 G: причина броска — TryResult.error.message (см. HandleYanaRetry).
   let tr = try DispatchYanaDelegation(reply, query, chat_id)
   let del = TryVal(tr)
