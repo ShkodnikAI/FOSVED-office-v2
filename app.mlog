@@ -3011,7 +3011,7 @@ pattern WebhookBody() -> String {
         if contains(doc_mime, "application/pdf") or ends_with(lower(doc_name), ".pdf") then {
           let _ = SendTelegramReply(chat_id, "PDF получен: " + doc_name + ". Классифицирую и извлекаю текст.")
           // Скачиваем файл через Telegram File API → proxy
-          let file_info = TryVal(try http_post("http://127.0.0.1:4000/tg-api/getFile", json_encode({file_id: doc_file_id}), "application/json"))
+          let file_info = TryVal(try http_post("http://127.0.0.1:4000/tg-api/getFile", redact(json_encode({file_id: doc_file_id}), "all"), "application/json"))
           if redact(to_string(file_info), "hash_only") == redact("()", "hash_only") then {
             let _ = SendTelegramReply(chat_id, "Ошибка: не удалось получить информацию о файле.")
             return respond("200 ok")
@@ -3166,17 +3166,17 @@ pattern WebhookBody() -> String {
       let cb_data = redact(to_string(json_get(data, "callback_query.data", "")), "all")
       let cb_id = redact(to_string(json_get(data, "callback_query.id", "")), "all")
       let cb_chat_id = redact(to_string(json_get(data, "callback_query.message.chat.id", "0")), "all")
-      let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id}), "application/json"))
+      let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id}), "all"), "application/json"))
 
       // FO-038 A.3: гейты FORGE — callback_data fg:<gate_id>:<option_idx>
       if starts_with(cb_data, "fg:") then {
         let rest_cb = substring(cb_data, 3.0, length(cb_data))
         let cb_parts = split(rest_cb, ":")
         if length(cb_parts) >= 2.0 then {
-          let fg_gate = trim(to_string(get(cb_parts, 0)))
-          let fg_idx = trim(to_string(get(cb_parts, 1)))
-          let fg_result = ForgeGateDecide(fg_gate, fg_idx, "owner")
-          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: substring(fg_result, 0.0, 180.0), show_alert: false}), "application/json"))
+          let fg_gate = redact(trim(to_string(get(cb_parts, 0))), "all")
+          let fg_idx = redact(trim(to_string(get(cb_parts, 1))), "all")
+          let fg_result = redact(ForgeGateDecide(fg_gate, fg_idx, "owner"), "all")
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id, text: substring(fg_result, 0.0, 180.0), show_alert: false}), "all"), "application/json"))
           let _ = SendTelegramReply(cb_chat_id, substring(fg_result, 0.0, 3500.0))
         }
         return respond("200 ok")
@@ -3185,13 +3185,13 @@ pattern WebhookBody() -> String {
       if starts_with(cb_data, "rt:") then {
         let cb_user = redact(to_string(json_get(data, "callback_query.from.id", "0")), "all")
         if cb_user != redact(env("OWNER_TELEGRAM_ID"), "all") then {
-          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: "Оценивать может только владелец офиса", show_alert: false}), "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id, text: "Оценивать может только владелец офиса", show_alert: false}), "all"), "application/json"))
           return respond("200 ok")
         }
         let rt_parts = split(substring(cb_data, 3.0, length(cb_data)), ":")
         if length(rt_parts) == 2.0 then {
-          let rt_vote = trim(to_string(get(rt_parts, 0)))
-          let rt_id = trim(to_string(get(rt_parts, 1)))
+          let rt_vote = redact(trim(to_string(get(rt_parts, 0))), "all")
+          let rt_id = redact(trim(to_string(get(rt_parts, 1))), "all")
           let rt_rows = query("SELECT dept, ref, chat_id FROM reply_ratings WHERE id = ?1", [rt_id])
           if length(rt_rows) > 0.0 then {
             let rt_r = get(rt_rows, 0)
@@ -3205,10 +3205,10 @@ pattern WebhookBody() -> String {
             let _ = AuditLog("rating_vote", rt_dept, "rating=" + rt_id + " vote=" + vote_val)
             let vote_txt = "Записано: −"
             if rt_vote == "+" then { let vote_txt = "Записано: +" }
-            let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: vote_txt, show_alert: false}), "application/json"))
+            let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id, text: vote_txt, show_alert: false}), "all"), "application/json"))
             // клавиатура → [✓ +][−] / [+][✓ −] (№587 A.3)
             let cb_mid = redact(to_string(json_get(data, "callback_query.message.message_id", "0")), "all")
-            let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/editMessageReplyMarkup", json_encode({chat_id: to_float(rt_chat), message_id: to_float(cb_mid), reply_markup: RatingKeyboard(rt_id, rt_vote)}), "application/json"))
+            let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/editMessageReplyMarkup", redact(json_encode({chat_id: to_float(rt_chat), message_id: to_float(cb_mid), reply_markup: RatingKeyboard(rt_id, rt_vote)}), "all"), "application/json"))
             if rt_vote == "+" then {
               // то же, что /good, но для конкретного ответа (№587 A.3)
               let pos_query = ""
@@ -3241,44 +3241,44 @@ pattern WebhookBody() -> String {
       }
       // Handle approve/reject narads
       if starts_with(cb_data, "approve_") then {
-        let narad_id = substring(cb_data, 8.0, length(cb_data))
+        let narad_id = redact(substring(cb_data, 8.0, length(cb_data)), "all")
         db_execute("UPDATE narads SET status = 'approved', approved_at = datetime('now') WHERE id = ?1", [narad_id])
         let _ = AuditLog("narad_approve", "admin", "approved narad: " + narad_id)
         let _ = SendTelegramReply(cb_chat_id, "Narad " + narad_id + " approved.")
       }
       if starts_with(cb_data, "reject_") then {
-        let narad_id = substring(cb_data, 7.0, length(cb_data))
+        let narad_id = redact(substring(cb_data, 7.0, length(cb_data)), "all")
         db_execute("UPDATE narads SET status = 'rejected' WHERE id = ?1", [narad_id])
         let _ = AuditLog("narad_reject", "admin", "rejected narad: " + narad_id)
         let _ = SendTelegramReply(cb_chat_id, "Narad " + narad_id + " rejected.")
       }
       // Handle naryad quick-action callbacks (do/skip/done)
       if starts_with(cb_data, "do_naryad_") then {
-        let narad_id = substring(cb_data, 11.0, length(cb_data))
+        let narad_id = redact(substring(cb_data, 11.0, length(cb_data)), "all")
         db_execute("UPDATE narads SET status = 'approved', approved_at = datetime('now') WHERE id = ?1", [narad_id])
         let _ = AuditLog("naryad_do", "admin", "approved naryad: " + narad_id)
         let _ = SendTelegramReply(cb_chat_id, "Наряд " + narad_id + " одобрен (approved). Диспетчер возьмёт его в работу.")
       }
       if starts_with(cb_data, "skip_naryad_") then {
-        let narad_id = substring(cb_data, 13.0, length(cb_data))
+        let narad_id = redact(substring(cb_data, 13.0, length(cb_data)), "all")
         db_execute("UPDATE narads SET status = 'rejected' WHERE id = ?1", [narad_id])
         let _ = AuditLog("naryad_skip", "admin", "skipped naryad: " + narad_id)
         let _ = SendTelegramReply(cb_chat_id, "Наряд " + narad_id + " пропущен.")
       }
       if starts_with(cb_data, "done_naryad_") then {
-        let narad_id = substring(cb_data, 12.0, length(cb_data))
+        let narad_id = redact(substring(cb_data, 12.0, length(cb_data)), "all")
         // FO-048: тот же гейт приёмки, что и у команды /наряд готов
         let res = NaradDone(narad_id, cb_chat_id)
         let _ = SendTelegramReply(cb_chat_id, "Наряд " + narad_id + ": " + res)
       }
       if starts_with(cb_data, "na_fail_") then {
-        let narad_id = substring(cb_data, 8.0, length(cb_data))
+        let narad_id = redact(substring(cb_data, 8.0, length(cb_data)), "all")
         let res = NaradAccept(narad_id, "fail", cb_chat_id, "по кнопке")
         let _ = SendTelegramReply(cb_chat_id, "Наряд " + narad_id + ": " + res)
       }
       if starts_with(cb_data, "na_ok_") then {
-        let narad_id = substring(cb_data, 6.0, length(cb_data))
-        let res = NaradAccept(narad_id, "ok", cb_chat_id, "по кнопке")
+        let narad_id = redact(substring(cb_data, 6.0, length(cb_data)), "all")
+        let res = redact(NaradAccept(narad_id, "ok", cb_chat_id, "по кнопке"), "all")
         let _ = SendTelegramReply(cb_chat_id, "Наряд " + narad_id + ": " + res)
       }
       // ── #638: разметка набора маршрутизации — rq:<id>:<выбор> ──
@@ -3288,20 +3288,20 @@ pattern WebhookBody() -> String {
       if starts_with(cb_data, "rq:") then {
         let rq_user = redact(to_string(json_get(data, "callback_query.from.id", "0")), "all")
         if rq_user != redact(env("OWNER_TELEGRAM_ID"), "all") then {
-          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: "Размечать может только владелец офиса", show_alert: false}), "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id, text: "Размечать может только владелец офиса", show_alert: false}), "all"), "application/json"))
           return respond("200 ok")
         }
         let rq_parts = split(substring(cb_data, 3.0, length(cb_data)), ":")
         if length(rq_parts) == 2.0 then {
-          let rq_id = to_float_or(trim(to_string(get(rq_parts, 0.0))), 0.0)
-          let rq_choice = trim(to_string(get(rq_parts, 1.0)))
+          let rq_id = to_float_or(redact(trim(to_string(get(rq_parts, 0.0))), "all"), 0.0)
+          let rq_choice = redact(trim(to_string(get(rq_parts, 1.0))), "all")
           let mut txt = ""
           if rq_choice == "ok" then {
-            let res = RouteWriteDecision(rq_id, "", "approved")
+            let res = redact(RouteWriteDecision(rq_id, "", "approved"), "all")
             if res == "ok" then { let txt = "Записано: утверждено (approved)" } else { let txt = "Не записано: " + res }
           }
           if rq_choice == "drop" then {
-            let res = RouteWriteDecision(rq_id, "", "rejected")
+            let res = redact(RouteWriteDecision(rq_id, "", "rejected"), "all")
             if res == "ok" then { let txt = "Записано: убрано (rejected)" } else { let txt = "Не записано: " + res }
           }
           if rq_choice == "other" then {
@@ -3312,12 +3312,12 @@ pattern WebhookBody() -> String {
             if to_string(d) == rq_choice then { let is_dept = "yes" }
           }
           if is_dept == "yes" then {
-            let res = RouteWriteDecision(rq_id, rq_choice, "corrected")
+            let res = redact(RouteWriteDecision(rq_id, rq_choice, "corrected"), "all")
             if res == "ok" then { let txt = "Записано: " + rq_choice + " (corrected)" } else { let txt = "Не записано: " + res }
           }
           if txt == "" then { let txt = "Кнопка не распознана." }
           let _ = AuditLog("route_review_decision", "routing", "id=" + to_string(rq_id) + " choice=" + rq_choice)
-          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: substring(txt, 0.0, 180.0), show_alert: false}), "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id, text: substring(txt, 0.0, 180.0), show_alert: false}), "all"), "application/json"))
         }
         return respond("200 ok")
       }
@@ -4819,7 +4819,7 @@ pattern WebhookBody() -> String {
           // отвергался ДО запроса, fan-out всегда падал в «недоступна».
           // 300.0 — максимум легала; для длинных групп — фоновый режим
           // (как #596 A.2), обходов лимита нет.
-          let resp_fo = TryVal(try http_post("http://127.0.0.1:4000/chain/fanout", body_fo, "application/json", 300.0))
+          let resp_fo = TryVal(try http_post("http://127.0.0.1:4000/chain/fanout", redact(body_fo, "all"), "application/json", 300.0))
           if to_string(resp_fo) == "()" then {
             let _ = SendTelegramReply(chat_id, "Chain " + mode + ": плоскость fan-out недоступна (proxy не отвечает). Fallback: /chain " + dept_list + " <query> — последовательно.")
           } else {
@@ -5038,7 +5038,7 @@ pattern WebhookBody() -> String {
         let news_query = substring(query, 6.0, length(query))
         let _ = SendTelegramReply(chat_id, "Анализирую свежие события...")
         let body = json_encode({query: news_query, limit: 15, chat_id: chat_id})
-        let result = TryVal(try http_post("http://127.0.0.1:4000/lz/news", body, "application/json"))
+        let result = TryVal(try http_post("http://127.0.0.1:4000/lz/news", redact(body, "all"), "application/json"))
         if to_string(result) == "()" then {
           let _ = SendTelegramReply(chat_id, "Сервис новостей временно недоступен.")
           return respond("200 ok")
@@ -5119,7 +5119,7 @@ pattern WebhookBody() -> String {
         chat_id: chat_id,
         caller_id: chat_id
       })
-      let result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", body, "application/json", 240.0))
+      let result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(body, "all"), "application/json", 240.0))
       if to_string(result) == "()" then {
         let _ = SendReport("OSINT-сканирование недоступно (прокси не отвечает).", "lz", "OSINT: " + username, "3.0", chat_id)
         return respond("200 ok")
@@ -5148,7 +5148,7 @@ pattern WebhookBody() -> String {
         chat_id: chat_id,
         caller_id: chat_id
       })
-      let result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", body, "application/json", 240.0))
+      let result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(body, "all"), "application/json", 240.0))
       if to_string(result) == "()" then {
         let _ = SendReport("OSINT-сканирование недоступно (прокси не отвечает).", "lz", "OSINT Advanced: " + username, "4.0", chat_id)
         return respond("200 ok")
@@ -5168,7 +5168,7 @@ pattern WebhookBody() -> String {
 
       // 1. OSINT scan
       let osint_body = json_encode({ username: name, level: "basic", chat_id: chat_id, caller_id: chat_id })
-      let mut osint_result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", osint_body, "application/json", 240.0))
+      let mut osint_result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
       if to_string(osint_result) == "()" then { osint_result = "(OSINT-данные недоступны)" }
 
       // 2. Web search
@@ -5196,7 +5196,7 @@ pattern WebhookBody() -> String {
 
         // OSINT data from LZ proxy
         let osint_body = json_encode({ username: actor, level: "basic", chat_id: chat_id, caller_id: chat_id })
-        let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", osint_body, "application/json", 240.0))
+        let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
         if to_string(osint) == "()" then { osint = "(OSINT-данные недоступны)" }
 
         // OSP analysis via LLM
@@ -5254,7 +5254,7 @@ pattern WebhookBody() -> String {
       send_message(chat_id, "Юрист: due diligence — проверка " + entity + "...")
 
       let osint_body = json_encode({ username: entity, level: "advanced", chat_id: chat_id, caller_id: chat_id })
-      let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", osint_body, "application/json", 240.0))
+      let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
       if to_string(osint) == "()" then { osint = "(OSINT-данные недоступны)" }
 
       let legal_profile = redact(read_file("library/legal.md"), "all")
@@ -5276,7 +5276,7 @@ pattern WebhookBody() -> String {
         chat_id: chat_id,
         caller_id: chat_id
       })
-      let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", osint_body, "application/json", 240.0))
+      let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
       if to_string(osint) == "()" then { osint = "(OSINT-данные недоступны)" }
 
       let marketing_profile = redact(read_file("library/marketing.md"), "all")
@@ -5412,11 +5412,11 @@ return respond("200 ok") }
                 if length(voice_name) < 3.0 then { let voice_name = "ru-RU-SvetlanaNeural" }
                 // MINIAPP-3 (#290): параметры голоса из kv; пустые kv → прежнее поведение (defaults /tts)
                 let tts_body = json_encode({text: reply, voice: voice_name, chat_id: chat_id, speed: kv_get("voice_speed"), volume: kv_get("voice_volume"), pitch: kv_get("voice_pitch")})
-                let _ = TryVal(try http_post("http://127.0.0.1:4000/tts", tts_body, "application/json"))
+                let _ = TryVal(try http_post("http://127.0.0.1:4000/tts", redact(tts_body, "all"), "application/json"))
               }
               // Text: send via proxy (handles 4096 limit with splitting)
               let text_body = json_encode({chat_id: chat_id, text: "Яна\n\n" + reply})
-              let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-send", text_body, "application/json"))
+              let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-send", redact(text_body, "all"), "application/json"))
             }
             let handled = 1.0
           }
@@ -5642,10 +5642,10 @@ return respond("200 ok") }
                 if length(voice_name) < 3.0 then { let voice_name = "ru-RU-SvetlanaNeural" }
                 // MINIAPP-3 (#290): параметры голоса из kv; пустые kv → прежнее поведение (defaults /tts)
                 let tts_body = json_encode({text: reply, voice: voice_name, chat_id: chat_id, speed: kv_get("voice_speed"), volume: kv_get("voice_volume"), pitch: kv_get("voice_pitch")})
-                let _ = TryVal(try http_post("http://127.0.0.1:4000/tts", tts_body, "application/json"))
+                let _ = TryVal(try http_post("http://127.0.0.1:4000/tts", redact(tts_body, "all"), "application/json"))
               }
               let text_body = json_encode({chat_id: chat_id, text: reply})
-              let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-send", text_body, "application/json"))
+              let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-send", redact(text_body, "all"), "application/json"))
             }
             let handled = 1.0
           }
@@ -6042,13 +6042,13 @@ pattern RouteCandidatesSlot() -> String {
   if to_string(items) == "()" then { return "route-candidates: items unparsable" }
   let mut amb = to_float_or(kv_get("route_eval_amb"), 0.0)
   each it in items {
-    let h = to_string(json_get(it, "hash", ""))
+    let h = redact(to_string(json_get(it, "hash", "")), "all")
     if h != "" then {
       let exists = query("SELECT COUNT(*) AS n FROM route_eval_set WHERE text_hash = ?1", [h])
       if to_float(json_get(get(exists, 0.0), "n", "0")) == 0.0 then {
-        let text = to_string(json_get(it, "text", ""))
+        let text = redact(to_string(json_get(it, "text", "")), "all")
         let proposed = RouteProposed(text)
-        let _ = db_execute("INSERT OR IGNORE INTO route_eval_set (text_hash, text_redacted, dept_proposed) VALUES (?1, ?2, ?3)", [h, RouteRedactText(text), proposed])
+        let _ = db_execute("INSERT OR IGNORE INTO route_eval_set (text_hash, text_redacted, dept_proposed) VALUES (?1, ?2, ?3)", [redact(h, "all"), RouteRedactText(text), redact(proposed, "all")])
         if to_string(json_get(it, "amb", "no")) == "yes" then { let amb = amb + 1.0 }
       }
     }

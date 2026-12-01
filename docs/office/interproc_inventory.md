@@ -3,6 +3,8 @@
 > Наряд **#717 (SEC-1)**, п.1. Дата фиксации: 2026-11-12, main `89ae462`, mlog 0.39.0;
 > регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
 > POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
+> регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
+> POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
 > пересчёт 2026-11-19 (n728 B.2: +5 — NightTickAttempt*; n712-A.3: +1 — MemRecycleSlot, новый сток http_post), предыдущий 2026-11-14 (main `3489029` + наряд #720: +2 паттерна —
 > `AdminDeptSlotActive7d`, `N720KkFixture`; источники/стоки/потоки не изменились).
 > Гвард пересчёта: tests/test_n717_sec1.py C-серия — любое изменение паттернов
@@ -325,7 +327,7 @@
 | `HandleVisual` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `LZAllScan` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `LZDeepResearcherProfile` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `LZDeepScan` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `LZDeepScan` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | да |
 | `ReviewQueueCard` |  dogfood_staging.mlog:504  | http_get, http_post, respond, send_message, write_file | **нет** |
 | `SendTelegramReply` |  dogfood_staging.mlog:454  | http_get, http_post, respond, send_message, write_file | да |
 | `SendTyping` |  dogfood_staging.mlog:487  | http_get, http_post, respond, send_message, write_file | **нет** |
