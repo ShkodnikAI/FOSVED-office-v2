@@ -225,7 +225,9 @@ class BaselineTightened(unittest.TestCase):
         ]
         total = self._fam("TOTAL")
         self.assertEqual(total, sum(fams), "TOTAL != сумме семейств в эталоне")
-        self.assertEqual(total, 91, "TOTAL должен быть 91 (ст.3 #784)")
+        # ст.4a (#784): 91 -> 62 — тг-токен уходит из mlog-слоя (шлюз
+        # :4000/tg-api): SECRET_EGRESS 37->9, SINK 7->6
+        self.assertEqual(total, 62, "TOTAL должен быть 62 (ст.4a #784)")
 
     def test_untrusted_egress_tightened(self):
         # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14
@@ -284,9 +286,10 @@ class Stage2bSanitize(unittest.TestCase):
         return needle in open(os.path.join(REPO_ROOT, path), encoding="utf-8").read()
 
     def test_mdv2_washes_text_chat_id(self):
+        # #784 ст.4a: let token = TgToken() убран (шлюз :4000/tg-api),
+        # якорь — шапка паттерна сразу с мойкой ст.2б
         self.assertTrue(self._contains("app.mlog",
             'pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {\n'
-            '  let token = TgToken()\n'
             '  // #784 SEC-A ст.2б: текст и chat_id моются на входе'),
             "MDV2 должен мыть text/chat_id на входе")
 
@@ -296,9 +299,12 @@ class Stage2bSanitize(unittest.TestCase):
             "file-ветка SendReport должна мыть doc_id/chat_id/caption")
 
     def test_send_telegram_reply_washes_chat_id(self):
+        # #784 ст.4a: let token = TgToken() убран (шлюз :4000/tg-api),
+        # якорь — шапка ст.4a + сразу мойка ст.2б
         self.assertTrue(self._contains("app.mlog",
             'pattern SendTelegramReply(chat_id: String, text: String) -> String {\n'
-            '  let token = TgToken()\n'
+            '  // #784 SEC-A ст.4: токен не пересекает mlog-слой — шлюз\n'
+            '  // :4000/tg-api/<method> (python держит TELEGRAM_BOT_TOKEN)\n'
             '  // #784 SEC-A ст.2б: chat_id моется на входе'),
             "SendTelegramReply должен мыть chat_id на входе")
 

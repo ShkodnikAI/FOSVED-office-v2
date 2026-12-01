@@ -153,8 +153,9 @@ pattern SendTelegramReplyRatings(chat_id: String, text: String, dept: String) ->
   if enabled == "off" then { return SendTelegramReply(chat_id, text) }
   let rid = RatingRowCreate(dept, "reply", "", chat_id)
   let body = json_encode({chat_id: to_float(chat_id), text: text, reply_markup: RatingKeyboard(rid, "")})
-  let token = TgToken()
-  let result = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
+  // #784 SEC-A ст.4: токен не пересекает mlog-слой — шлюз
+  // :4000/tg-api/<method> (python держит TELEGRAM_BOT_TOKEN)
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
   // №603 (слой 3): отказ Telegram (сеть/лимиты) давал parse_json("()") → Handler
   // error — ответ отдела терялся после успешной генерации. Ряд оценки — best-effort.
   if to_string(result) == "()" then { return "()" }
@@ -176,8 +177,7 @@ pattern AttachRatingRow(chat_id: String, message_id: String, dept: String, kind:
   if enabled == "off" then { return "off" }
   let rid = RatingRowCreate(dept, kind, ref_id, chat_id)
   let body = json_encode({chat_id: to_float(chat_id), message_id: to_float(message_id), reply_markup: RatingKeyboard(rid, "")})
-  let token = TgToken()
-  let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/editMessageReplyMarkup", body, "application/json"))
+  let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/editMessageReplyMarkup", body, "application/json"))
   return rid
 }
 
@@ -193,11 +193,11 @@ pattern SendReportMiniAppMessage(token: String, chat_id: String, text: String, m
   let miniapp_url = redact(miniapp_url, "all")
   if RateButtonsEnabled() == "off" then {
     let body = json_encode({chat_id: to_float(chat_id), text: text, reply_markup: {inline_keyboard: [[{text: "Открыть отчёт", web_app: { url: miniapp_url }}]]}})
-    return TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
+    return TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
   }
   let rt_rid = RatingRowCreate(dept, "report", doc_id, chat_id)
   let body = json_encode({chat_id: to_float(chat_id), text: text, reply_markup: {inline_keyboard: [[{text: "Открыть отчёт", web_app: { url: miniapp_url }}], [{text: "+", callback_data: "rt:+:" + rt_rid}, {text: "−", callback_data: "rt:-:" + rt_rid}]]}})
-  let result = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
   // №603 (слой 3): отказ Telegram — ряд оценки не прикрепляется, без crash
   if to_string(result) == "()" then { return "()" }
   let mid = to_float(json_get(parse_json(to_string(result)), "result.message_id", "0"))
