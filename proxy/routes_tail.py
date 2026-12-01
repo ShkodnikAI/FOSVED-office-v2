@@ -2967,7 +2967,7 @@ CALL_PYTHON_ALLOWED = {
     # #602: учёт по ключам — ночная лента в сводку 07:15 (shadow, метаданные)
     "usage_by_key": {"night_block"},
     # FO-035 A.2: secrets_store (SEC-5 минимальный) — AES-256-GCM, FORGE_MASTER_KEY
-    "forge_secrets": {"set", "get"},
+    "forge_secrets": {"set", "get", "write_env_file", "write_git_askpass"},  # n784 ст.3
     # FORGE #221: детерминированные источники ЛЗ (arXiv/HN/GitHub) в общем пути /lz
     "lz_sources": {"lz_api_scan"},
     # #740 A.3: матчинг темы watching-прогноза ОСП с записью news_cache
