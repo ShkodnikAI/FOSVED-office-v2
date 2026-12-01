@@ -698,6 +698,43 @@ def tg_send():
             msg_ids.append(mid)
     return jsonify({"status": "ok", "msg_ids": msg_ids, "parts": len(parts)})
 
+
+# ── Наряд #784 SEC-A ст.4: телеграм-токен НЕ пересекает mlog-слой ────────
+# Было: каждый mlog-паттерн звал https://api.telegram.org/bot<TgToken()>/
+# <method> — env-тэйнт на arg0 http_post = SECRET_EGRESS_NETWORK (ценз
+# 0.40.x, мост №391); мойки метку сетевого URL не чистят (probe_ua2).
+# Стало: внутренний шлюз /tg-api/<method> — токен живёт только в python
+# (proxy.core TELEGRAM_BOT_TOKEN), mlog зовёт loopback :4000. Методы —
+# белый список; тело прозрачно форвардится, ответ Telegram — как есть
+# (разбор result.message_id/ok в mlog не меняется). Защита та же, что у
+# /download-telegram-file: без Bearer (mlog http_post не умеет заголовков),
+# в прод loopback-only (reverse_proxy не форвардит; firewall).
+_TG_API_METHODS = {"sendMessage", "sendChatAction", "answerCallbackQuery",
+                   "editMessageReplyMarkup", "getFile"}
+
+
+@app.post("/tg-api/<method>")
+def tg_api(method):
+    if method not in _TG_API_METHODS:
+        _log_error(f"[tg-api] method not allowed: {method}")
+        return jsonify({"ok": False, "description": f"method not allowed: {method}"}), 200
+    if not TELEGRAM_BOT_TOKEN:
+        log.warning("[tg-api] TELEGRAM_BOT_TOKEN not set, cannot call %s", method)
+        return jsonify({"ok": False, "description": "TELEGRAM_BOT_TOKEN not set"}), 200
+    payload = request.get_json(force=True)
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/{method}"
+    try:
+        resp = http_requests.post(url, json=payload, timeout=30)
+    except Exception as e:
+        _log_error(f"[tg-api] {method} network error: {e}")
+        return jsonify({"ok": False, "description": f"tg-api network error: {e}"}), 200
+    try:
+        return jsonify(resp.json()), 200
+    except ValueError:
+        _log_error(f"[tg-api] {method} non-json response: {resp.status_code}")
+        return jsonify({"ok": False, "description": f"tg-api non-json response: {resp.status_code}"}), 200
+
+
 # ── FO-013 фаза 1: промежуточный статус с анти-спамом ──
 @app.post("/tg-status")
 def tg_status_endpoint():

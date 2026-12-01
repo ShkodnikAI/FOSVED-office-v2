@@ -643,14 +643,15 @@ pattern SaveDialogV2(session_id: String, role: String, dept: String, content: St
 }
 
 pattern SendTelegramReply(chat_id: String, text: String) -> String {
-  let token = TgToken()
+  // #784 SEC-A ст.4: токен не пересекает mlog-слой — шлюз
+  // :4000/tg-api/<method> (python держит TELEGRAM_BOT_TOKEN)
   // #784 SEC-A ст.2б: chat_id моется на входе — числовые id не маскируются
   // (проба: to_float(redact("1234567890","all")) жив — маршрутизация целá)
   let chat_id = redact(chat_id, "all")
   // #784 SEC-A ст.2: текст моется до стока (ценз 0.40.x, PII_EGRESS;
   // проба: обычный текст не искажается, числовой chat_id не маскируется)
   let body = json_encode({chat_id: to_float(chat_id), text: redact(text, "all")})
-  let result = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
   return result
 }
 
@@ -659,7 +660,6 @@ pattern SendTelegramReply(chat_id: String, text: String) -> String {
 // If Telegram rejects the formatting (ok != true), resends original text without parse_mode.
 // Used for yana/admin departments where bold/italic formatting matters.
 pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {
-  let token = TgToken()
   // #784 SEC-A ст.2б: текст и chat_id моются на входе — то же правило,
   // что и для SendTelegramReply (ценз 0.40.x, PII_EGRESS; пробы: обычный
   // текст не искажается — MDV2-экранирование не страдает, chat_id жив)
@@ -667,11 +667,11 @@ pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {
   let text = redact(text, "all")
   let escaped = EscapeMarkdownV2Simple(text)
   let body = json_encode({chat_id: to_float(chat_id), text: escaped, parse_mode: "MarkdownV2"})
-  let result = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
   if to_string(result) == "()" then {
     // Network error caught by try — fallback to plain text directly
     let body2 = json_encode({chat_id: to_float(chat_id), text: text})
-    let result2 = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body2, "application/json"))
+    let result2 = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body2, "application/json"))
     return result2
   }
   let parsed = parse_json(result)
@@ -679,16 +679,15 @@ pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {
   if ok != "true" then {
     // Telegram rejected MarkdownV2 formatting — fallback to plain text
     let body2 = json_encode({chat_id: to_float(chat_id), text: text})
-    let result2 = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body2, "application/json"))
+    let result2 = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body2, "application/json"))
     return result2
   }
   return result
 }
 
 pattern SendTyping(chat_id: String) -> String {
-  let token = TgToken()
   let body = json_encode({chat_id: to_float(chat_id), action: "typing"})
-  let result = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendChatAction", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendChatAction", body, "application/json"))
   return result
 }
 
@@ -732,10 +731,9 @@ pattern ReviewQueueCard(chat_id: String) -> String {
     let kb = kb + "[{text: \"ОК\", callback_data: \"rv_approve_" + sid + "_" + iid + "\"},{text: \"NO\", callback_data: \"rv_decline_" + sid + "_" + iid + "\"},{text: \"UNDO\", callback_data: \"rv_undo_" + sid + "_" + iid + "\"}],"
   }
   if length(kb) > 0.0 then { let kb = substring(kb, 0.0, length(kb) - 1.0) }
-  let token = TgToken()
   let text_esc = JsonEscapeText(text)
   let body2 = "{\"chat_id\": " + to_string(to_float(chat_id)) + ", \"text\": \"" + text_esc + "\", \"reply_markup\": {\"inline_keyboard\": [" + kb + "]}}"
-  let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body2, "application/json"))
+  let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body2, "application/json"))
   return "ok"
 }
 
@@ -2963,8 +2961,7 @@ pattern WebhookBody() -> String {
         if contains(doc_mime, "application/pdf") or ends_with(lower(doc_name), ".pdf") then {
           let _ = SendTelegramReply(chat_id, "PDF получен: " + doc_name + ". Классифицирую и извлекаю текст.")
           // Скачиваем файл через Telegram File API → proxy
-          let token = TgToken()
-          let file_info = TryVal(try http_post("https://api.telegram.org/bot" + token + "/getFile", json_encode({file_id: doc_file_id}), "application/json"))
+          let file_info = TryVal(try http_post("http://127.0.0.1:4000/tg-api/getFile", json_encode({file_id: doc_file_id}), "application/json"))
           if redact(to_string(file_info), "hash_only") == redact("()", "hash_only") then {
             let _ = SendTelegramReply(chat_id, "Ошибка: не удалось получить информацию о файле.")
             return respond("200 ok")
@@ -3119,8 +3116,7 @@ pattern WebhookBody() -> String {
       let cb_data = redact(to_string(json_get(data, "callback_query.data", "")), "all")
       let cb_id = redact(to_string(json_get(data, "callback_query.id", "")), "all")
       let cb_chat_id = redact(to_string(json_get(data, "callback_query.message.chat.id", "0")), "all")
-      let token = TgToken()
-      let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/answerCallbackQuery", json_encode({callback_query_id: cb_id}), "application/json"))
+      let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id}), "application/json"))
 
       // FO-038 A.3: гейты FORGE — callback_data fg:<gate_id>:<option_idx>
       if starts_with(cb_data, "fg:") then {
@@ -3130,7 +3126,7 @@ pattern WebhookBody() -> String {
           let fg_gate = trim(to_string(get(cb_parts, 0)))
           let fg_idx = trim(to_string(get(cb_parts, 1)))
           let fg_result = ForgeGateDecide(fg_gate, fg_idx, "owner")
-          let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: substring(fg_result, 0.0, 180.0), show_alert: false}), "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: substring(fg_result, 0.0, 180.0), show_alert: false}), "application/json"))
           let _ = SendTelegramReply(cb_chat_id, substring(fg_result, 0.0, 3500.0))
         }
         return respond("200 ok")
@@ -3139,7 +3135,7 @@ pattern WebhookBody() -> String {
       if starts_with(cb_data, "rt:") then {
         let cb_user = redact(to_string(json_get(data, "callback_query.from.id", "0")), "all")
         if cb_user != redact(env("OWNER_TELEGRAM_ID"), "all") then {
-          let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: "Оценивать может только владелец офиса", show_alert: false}), "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: "Оценивать может только владелец офиса", show_alert: false}), "application/json"))
           return respond("200 ok")
         }
         let rt_parts = split(substring(cb_data, 3.0, length(cb_data)), ":")
@@ -3159,10 +3155,10 @@ pattern WebhookBody() -> String {
             let _ = AuditLog("rating_vote", rt_dept, "rating=" + rt_id + " vote=" + vote_val)
             let vote_txt = "Записано: −"
             if rt_vote == "+" then { let vote_txt = "Записано: +" }
-            let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: vote_txt, show_alert: false}), "application/json"))
+            let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: vote_txt, show_alert: false}), "application/json"))
             // клавиатура → [✓ +][−] / [+][✓ −] (№587 A.3)
             let cb_mid = redact(to_string(json_get(data, "callback_query.message.message_id", "0")), "all")
-            let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/editMessageReplyMarkup", json_encode({chat_id: to_float(rt_chat), message_id: to_float(cb_mid), reply_markup: RatingKeyboard(rt_id, rt_vote)}), "application/json"))
+            let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/editMessageReplyMarkup", json_encode({chat_id: to_float(rt_chat), message_id: to_float(cb_mid), reply_markup: RatingKeyboard(rt_id, rt_vote)}), "application/json"))
             if rt_vote == "+" then {
               // то же, что /good, но для конкретного ответа (№587 A.3)
               let pos_query = ""
@@ -3185,7 +3181,7 @@ pattern WebhookBody() -> String {
             if rt_vote == "-" then {
               // force_reply: одна фраза «что не так» → коррекция (№587 A.3)
               let prompt_body = json_encode({chat_id: to_float(rt_chat), text: "Что не так? Одной фразой (или «-» — без комментария)", reply_markup: {force_reply: true, input_field_placeholder: "Что не так?"}})
-              let prompt_res = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", prompt_body, "application/json"))
+              let prompt_res = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", prompt_body, "application/json"))
               let prompt_mid = to_float(json_get(parse_json(to_string(prompt_res)), "result.message_id", "0"))
               let _ = db_execute("UPDATE reply_ratings SET prompt_message_id = ?1 WHERE id = ?2", [prompt_mid, rt_id])
             }
@@ -3242,7 +3238,7 @@ pattern WebhookBody() -> String {
       if starts_with(cb_data, "rq:") then {
         let rq_user = redact(to_string(json_get(data, "callback_query.from.id", "0")), "all")
         if rq_user != redact(env("OWNER_TELEGRAM_ID"), "all") then {
-          let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: "Размечать может только владелец офиса", show_alert: false}), "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: "Размечать может только владелец офиса", show_alert: false}), "application/json"))
           return respond("200 ok")
         }
         let rq_parts = split(substring(cb_data, 3.0, length(cb_data)), ":")
@@ -3271,7 +3267,7 @@ pattern WebhookBody() -> String {
           }
           if txt == "" then { let txt = "Кнопка не распознана." }
           let _ = AuditLog("route_review_decision", "routing", "id=" + to_string(rq_id) + " choice=" + rq_choice)
-          let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: substring(txt, 0.0, 180.0), show_alert: false}), "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", json_encode({callback_query_id: cb_id, text: substring(txt, 0.0, 180.0), show_alert: false}), "application/json"))
         }
         return respond("200 ok")
       }
@@ -3361,7 +3357,6 @@ pattern WebhookBody() -> String {
     // /office — open canonical SPA via WebApp inline button
     if text == "/office" or text == "/dept" then {
       let render_url = env("RENDER_URL")
-      let token = TgToken()
       let spa_url = render_url + "/miniapp-spa"
       let body = json_encode({
         chat_id: to_float(chat_id),
@@ -3373,7 +3368,7 @@ pattern WebhookBody() -> String {
           }]]
         }
       })
-      let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", body, "application/json"))
+      let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
       return respond("200 ok")
     }
 
@@ -4249,7 +4244,6 @@ pattern WebhookBody() -> String {
         let arg1 = trim(get(parts, 1.0))
         if arg1 == "list" then {
           let render_url = env("RENDER_URL")
-          let token = TgToken()
           let arch_body = json_encode({
             chat_id: to_float(chat_id),
             text: "Архив отчётов",
@@ -4260,7 +4254,7 @@ pattern WebhookBody() -> String {
               }]]
             }
           })
-          let _ = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", arch_body, "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", arch_body, "application/json"))
           return respond("200 ok")
         }
         // Check if arg1 is a generic dept name → dept_archive search
@@ -4437,7 +4431,6 @@ pattern WebhookBody() -> String {
         let _ = SendTelegramReply(chat_id, "Неразмеченных кандидатов нет. Запустите /route-candidates.")
         return respond("200 ok")
       }
-      let token = TgToken()
       let mut sent = 0.0
       each r in rows {
         let id_s = to_string(json_get(r, "id", "0"))
@@ -4449,7 +4442,7 @@ pattern WebhookBody() -> String {
         let row2 = json_encode([{text: to_string(get(alts, 0.0)), callback_data: "rq:" + id_s + ":" + to_string(get(alts, 0.0))}, {text: to_string(get(alts, 1.0)), callback_data: "rq:" + id_s + ":" + to_string(get(alts, 1.0))}, {text: to_string(get(alts, 2.0)), callback_data: "rq:" + id_s + ":" + to_string(get(alts, 2.0))}])
         let row3 = json_encode([{text: "другой…", callback_data: "rq:" + id_s + ":other"}, {text: "убрать", callback_data: "rq:" + id_s + ":drop"}])
         let msg = "{\"chat_id\": " + to_string(to_float(chat_id)) + ", \"text\": " + json_encode("Кандидат " + id_s + " (предложено: " + proposed + "):\n" + text_short) + ", \"reply_markup\": {\"inline_keyboard\": [" + row1 + "," + row2 + "," + row3 + "]}}"
-        let resp = TryVal(try http_post("https://api.telegram.org/bot" + token + "/sendMessage", msg, "application/json"))
+        let resp = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", msg, "application/json"))
         if to_string(resp) != "()" then { let sent = sent + 1.0 }
       }
       let _ = AuditLog("route_review", "routing", "sent=" + to_string(sent))
