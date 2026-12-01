@@ -230,13 +230,16 @@ class BaselineTightened(unittest.TestCase):
         # :4000/tavily/search; PII 38->5 (артефактный класс call_python,
         # тикет #801), SINK 6->5, UNTRUSTED 9->6. Предыдущее: ст.4b-1
         # 62 -> 53 (швы /int/ + loopback-trust, SECRET_EGRESS 9->0).
-        self.assertEqual(total, 16, "TOTAL должен быть 16 (ст.4b-2 #784)")
+        # ст.4b-3 (#784): 16 -> 8 — UNTRUSTED 6->0 (мойка lz/osint/tts/
+        # tg-send тел + колбек-переменных у источника), SINK 5->3
+        # (LZProv + RouteCandidates отмыты); остаток 8 = артефактные
+        # классы #801: PII 5 (call_python) + SINK 3 (InitDB db-конфиг).
+        self.assertEqual(total, 8, "TOTAL должен быть 8 (ст.4b-3 #784)")
 
     def test_untrusted_egress_tightened(self):
-        # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14;
-        # ст.4b-2: 9 -> 6 — download/extract-тела WebhookBody моются
-        # redact-all (значение живо, приёмники loopback)
-        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 6)
+        # ст.2а: 30 -> 14; ст.4b-2: 9 -> 6; ст.4b-3: 6 -> 0 — все
+        # untrusted-тела моются на стоке, колбек-переменные — у источника
+        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 0)
 
     def test_pii_egress_artifact_class(self):
         # ст.4b-2 (#784): PII 38 -> 5 — весь функциональный сток вымыт;
@@ -248,9 +251,11 @@ class BaselineTightened(unittest.TestCase):
         self.assertEqual(self._fam("PII_EGRESS"), 5)
 
     def test_sink_clearance(self):
-        # ст.4b-2: SINK 6 -> 5 (ws-путь вымыт); остаток — интерпроц-долг
-        # db_execute (InitDB/NightSlot-класс, мост №391), ст.4b-3
-        self.assertEqual(self._fam("SINK_CLEARANCE"), 5)
+        # ст.4b-3: 5 -> 3 — LZProvRecord и RouteCandidatesSlot отмыты
+        # (параметры/источники); остаток 3 = InitDB-класс: литеральный
+        # SQL помечен меткой db-конфига (env DATABASE_URL) — артефакт
+        # моста №391, тикет #801
+        self.assertEqual(self._fam("SINK_CLEARANCE"), 3)
 
 
 class SharedSinkSanitize(unittest.TestCase):
