@@ -205,10 +205,15 @@ def test_run_forge_backup_subprocess_integration(tmp_path, forge_module):
 
 
 def test_cron_endpoint_requires_secret(forge_module):
-    """/cron/backup-forge без CRON_SECRET — 403 (контур не должен быть публичным)."""
+    """/cron/backup-forge без CRON_SECRET — 403 (контур не должен быть публичным).
+
+    #784 ст.4b-1: loopback-без-XFF — доверенный файр (№376, секрет в mlog-слой
+    не ходит), поэтому 403-кейсы симулируют ВНЕШНИЙ вход через reverse_proxy
+    (XFF = адрес клиента, №445/№263)."""
     fb, sent, _query = forge_module
     from proxy.routes_tail import app as tail_app
     tail_app.config["TESTING"] = True
     client = tail_app.test_client()
-    assert client.get("/cron/backup-forge").status_code == 403
-    assert client.get("/cron/backup-forge?secret=wrong").status_code == 403
+    ext = {"X-Forwarded-For": "203.0.113.7"}
+    assert client.get("/cron/backup-forge", headers=ext).status_code == 403
+    assert client.get("/cron/backup-forge?secret=wrong", headers=ext).status_code == 403

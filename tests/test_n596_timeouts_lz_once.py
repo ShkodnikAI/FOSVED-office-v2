@@ -261,7 +261,10 @@ def test_a2_golden_evals_async_status_flow(monkeypatch):
     job_id = r.get_json()["job_id"]
     assert job_id
 
-    s_noauth = CLIENT.get(f"/scheduler/golden-evals/status?job={job_id}&secret=wrong-{_cron_secret()}")
+    # #784 ст.4b-1: 403-гард проверяется для внешнего входа (XFF), loopback
+    # — доверенный файр (№376)
+    s_noauth = CLIENT.get(f"/scheduler/golden-evals/status?job={job_id}&secret=wrong-{_cron_secret()}",
+                          headers={"X-Forwarded-For": "203.0.113.7"})
     assert s_noauth.status_code == 403, "статус-роут без гарда секрета"
 
     for _ in range(100):
