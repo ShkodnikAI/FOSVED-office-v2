@@ -137,7 +137,9 @@ class TestConsolidateDeptDay:
 
 class TestConsolidateEndpoint:
     def test_auth_required(self, client):
-        r = client.post("/cron/consolidate-memory?secret=wrong", json={"days": 1})
+        # #784 ст.4b-1: 403 — для внешнего входа (XFF); loopback — файр №376
+        r = client.post("/cron/consolidate-memory?secret=wrong", json={"days": 1},
+                        headers={"X-Forwarded-For": "203.0.113.7"})
         assert r.status_code == 403
 
     def test_run_no_dialogs(self, client):

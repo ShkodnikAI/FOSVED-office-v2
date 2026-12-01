@@ -164,7 +164,10 @@ def test_build_query_carries_plan_and_acceptance():
 
 def test_tick_endpoint_auth_and_wiring():
     with flask_app.test_client() as c:
-        assert c.get("/cron/narad-tick").status_code == 403
+        # #784 ст.4b-1: loopback-без-XFF — доверенный файр (№376); 403 — для
+        # внешнего входа через reverse_proxy (XFF = адрес клиента)
+        assert c.get("/cron/narad-tick",
+                     headers={"X-Forwarded-For": "203.0.113.7"}).status_code == 403
         resp = c.get("/cron/narad-tick?secret=cron-test-secret")
         assert resp.status_code == 200
         assert resp.get_json()["ok"] is True

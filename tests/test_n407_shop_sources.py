@@ -102,7 +102,9 @@ def test_diagnose_endpoint_fail_closed():
     rules = {r.rule for r in app.url_map.iter_rules()}
     assert "/shop/diagnose" in rules, "диагностический эндпоинт должен быть зарегистрирован"
     client = app.test_client()
-    r = client.get("/shop/diagnose?query=чайник")
+    # #784 ст.4b-1: 403 — для внешнего входа (XFF); loopback — файр №376
+    r = client.get("/shop/diagnose?query=чайник",
+                   headers={"X-Forwarded-For": "203.0.113.7"})
     assert r.status_code == 403, "без секрета — отказ (fail-closed)"
     assert "/shop/diagnose" in PROXY_SRC, "маршрут должен быть публично доступен"
 

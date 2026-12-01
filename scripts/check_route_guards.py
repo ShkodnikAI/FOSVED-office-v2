@@ -32,6 +32,12 @@ DEFAULT_APP = REPO_ROOT / "app.mlog"
 
 WHITELIST = {"/", "/health", "/version", "/webhook/telegram"}
 
+# #784 ст.4b-1: внутренние швы /int/* — БЕЗ гварда ПО ДИЗАЙНУ: секрет в
+# mlog-слой не ходит вовсе (ценз SECRET_EGRESS), маршрут недостижим снаружи
+# (reverse_proxy 404-ит /int/ через INTERNAL_ONLY_PREFIXES, SEC-1; :10001 не
+# публикуется). Достижимость гварда не заменяет, но фронт-дверь закрыта.
+INT_PREFIX = "/int/"
+
 GUARD_MARKERS = (
     'query_param("secret")',
     'query_param("t")',
@@ -78,6 +84,8 @@ def audit(app_path: Path):
     open_routes = []
     for line_no, path, method, body in routes:
         if path in WHITELIST:
+            continue
+        if path.startswith(INT_PREFIX):
             continue
         has_guard = any(mk in body for mk in GUARD_MARKERS)
         has_rejection = ("403" in body) or ("401" in body)

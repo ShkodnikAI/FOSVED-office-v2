@@ -53,8 +53,9 @@ def test_a_auto_route_osp_guarded():
     # авто-маршрут отличаем от моста /osp/analyze по SendVoiceReply рядом с гвардом
     anchor = "let mut reply = TryVal(try HandleOSP(query, chat_id))"
     idxs = [i for i in range(len(APP)) if APP.startswith(anchor, i)]
-    assert len(idxs) == 2, (
-        f"ожидаются 2 query-точки (мост + авто-маршрут), найдено {len(idxs)}")
+    # #784 ст.4b-1: +1 точка — шов /int/osp-analyze (lz-слоты без секрета)
+    assert len(idxs) == 3, (
+        f"ожидаются 3 query-точки (мост + /int-шов + авто-маршрут), найдено {len(idxs)}")
     auto = [i for i in idxs if "SendVoiceReply" in APP[i:i + 1800]]
     assert len(auto) == 1, "не найден гвард авто-маршрута ОСП (с SendVoiceReply)"
     block = APP[auto[0] - 1200:auto[0] + 1600]
@@ -78,10 +79,14 @@ def test_a_bridge_route_guarded_and_logged():
 
 
 def test_d_empty_strip_guard_all_three_osp_sites():
-    """#771 D: пустой CardTailStrip не применяется — все 3 OSP-точки."""
+    """#771 D: пустой CardTailStrip не применяется — все OSP-точки.
+
+    #784 ст.4b-1: точек 4 — мост /osp/analyze, шов /int/osp-analyze,
+    прямой /osp, авто-маршрут."""
     guard = "let stripped = CardTailStrip(to_string(reply))"
-    assert APP.count(guard) == 3, (
-        f"ожидаются 3 OSP-точки (мост, прямой /osp, авто-маршрут), найдено {APP.count(guard)}")
+    assert APP.count(guard) == 4, (
+        f"ожидаются 4 OSP-точки (мост, /int-шов, прямой /osp, авто-маршрут), "
+        f"найдено {APP.count(guard)}")
     for m in re.finditer(re.escape(guard), APP):
         follow = APP[m.end():m.end() + 200]
         assert 'if stripped != ""' in follow, "нет проверки пустоты после strip"

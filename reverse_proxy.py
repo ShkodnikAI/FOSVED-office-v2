@@ -142,6 +142,9 @@ LLM_ROUTES_PREFIXES = [
 # Called by Metalogos directly on 127.0.0.1:4000 — must never be reachable
 # through the public port. Listed explicitly so the intent survives refactors.
 INTERNAL_ONLY_PREFIXES = [
+    # #784 ст.4b-1: внутренние швы mlog (без auth — секрет в mlog-слой не
+    # ходит вовсе; зовутся только loopback-слотами). Недостижимы снаружи.
+    "/int/",
     "/ask",
     "/detect-dept",
     # /scheduler/ endpoints: crons need public access, but internal sub-routes stay blocked

@@ -225,9 +225,10 @@ class BaselineTightened(unittest.TestCase):
         ]
         total = self._fam("TOTAL")
         self.assertEqual(total, sum(fams), "TOTAL != сумме семейств в эталоне")
-        # ст.4a (#784): 91 -> 62 — тг-токен уходит из mlog-слоя (шлюз
-        # :4000/tg-api): SECRET_EGRESS 37->9, SINK 7->6
-        self.assertEqual(total, 62, "TOTAL должен быть 62 (ст.4a #784)")
+        # ст.4b-1 (#784): 62 -> 53 — CRON_SECRET/INTERNAL_API_TOKEN больше
+        # не текут через mlog-слой вовсе (швы /int/ + loopback-trust №376):
+        # SECRET_EGRESS 9->0. Предыдущее: ст.4a 91 -> 62 (шлюз :4000/tg-api).
+        self.assertEqual(total, 53, "TOTAL должен быть 53 (ст.4b-1 #784)")
 
     def test_untrusted_egress_tightened(self):
         # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14

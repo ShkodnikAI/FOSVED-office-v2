@@ -89,8 +89,10 @@ def test_a1_osp_tg_uses_live_route():
     """OSPTelegramSearch вызывает /lz/telegram на :10001, не мёртвый :4000."""
     seg = OSP[OSP.index("pattern OSPTelegramSearch"):]
     seg = seg[:seg.index("\npattern ", 10)]
-    assert "10001/lz/telegram?secret=" in seg
-    assert 'redact(env("CRON_SECRET"), "hash_only")' in seg
+    # #784 ст.4b-1: вызов внутреннего шва /int/lz-telegram БЕЗ секрета
+    assert "10001/int/lz-telegram" in seg
+    assert 'CRON_SECRET' not in seg, (
+        "секрет в mlog-слое больше не допустим (ст.4b-1)")
     assert "json_get(parse_json(result)" in seg, "ответ роута должен разбираться (JSON response)"
 
 
@@ -98,7 +100,8 @@ def test_a2_inflection_alert_via_osp_analyze():
     """LZInflectionDetect шлёт алерт в живой /osp/analyze (:10001), fire-and-forget."""
     seg = LZ[LZ.index("pattern LZInflectionDetect"):]
     seg = seg[:seg.index("\npattern ", 10)]
-    assert "10001/osp/analyze?secret=" in seg
+    # #784 ст.4b-1: вызов внутреннего шва /int/osp-analyze БЕЗ секрета
+    assert "10001/int/osp-analyze" in seg
     assert '"inflection_alert"' in seg, "тип алерта должен быть маркирован в payload"
     assert "5.0)" in seg, "fire-and-forget: короткий таймаут (прецедент LZGateOSPReferral)"
 

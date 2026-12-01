@@ -380,21 +380,25 @@ def test_night_tick_outbox_survives_slot_failure():
 def test_app_mlog_night_cycle_call_has_timeout():
     """A.3: у http_post /admin-ua/night-cycle есть явный 4-й аргумент-таймаут."""
     src = open(APP_MLOG, encoding='utf-8').read()
-    m = re.search(r'http_post\("http://127\.0\.0\.1:4000/admin-ua/night-cycle\?itok="[^\n]*', src)
+    # #784 ст.4b-1: itok из URL убран (секрет в mlog-слой не ходит вовсе,
+    # ценз SECRET_EGRESS; приёмник доверяет loopback-без-XFF №376)
+    m = re.search(r'http_post\("http://127\.0\.0\.1:4000/admin-ua/night-cycle\?async=1"[^\n]*', src)
     assert m, "вызов admin-ua/night-cycle не найден в app.mlog"
     call = m.group(0)
     assert re.search(r",\s*\d+\.0\s*\)+\s*$", call), (
         f"у вызова night-cycle нет аргумента-таймаута: {call}")
 
 
-def test_scheduler_golden_evals_call_has_secret():
-    """A.1: ВСЕ вызовы golden-evals несут secret (raw qs / hash_only №443)."""
+def test_scheduler_golden_evals_call_has_no_secret():
+    """A.1 ст.4b-1 (#784): вызовы golden-evals НЕ несут секрет — он в mlog-слой
+    не ходит вовсе (ценз SECRET_EGRESS, hash_only сетевые каналы не чистит —
+    probe_ua2); приёмник cron_secret_ok доверяет loopback-без-XFF (№376)."""
     src = open(SCHED_MLOG, encoding='utf-8').read()
     calls = re.findall(r'http_post\("http://127\.0\.0\.1:4000/scheduler/golden-evals[^\n]*', src)
     assert calls, "вызовы golden-evals не найдены в scheduler.mlog"
     for call in calls:
-        assert ('+ qs' in call) or ('hash_only' in call), (
-            f"golden-evals без секрета — гард cron_secret_ok даёт 403: {call}")
+        assert 'secret' not in call and 'hash_only' not in call, (
+            f"golden-evals с секретом в URL — private-egress (ценз): {call}")
 
 
 def test_scheduler_outboxput_last_and_audit_guarded():
