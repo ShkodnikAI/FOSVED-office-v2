@@ -1265,8 +1265,27 @@ def cron_secret_ok() -> bool:
     дрейф-гвард — живая проба бинаря (test_binary_hash_form_live_probe).
     """
 
+    # #784 ст.4b-1: внутренний файр — доверенный контекст (№376): mlog-слоты
+    # ходят с loopback БЕЗ XFF (reverse_proxy перезаписывает XFF адресом
+    # клиента, №445/№263 — внешний вход через фронт-дверь всегда имеет XFF).
+    # Loopback без XFF = внутренний вызов: секрет по сети не ходит вовсе
+    # (ценз SECRET_EGRESS; hash_only сетевые каналы не чистит — probe_ua2
+    # и живой ценз ревизии 1 ст.4b-1). Внешние кроны (cron-job.org) идут
+    # через reverse_proxy с XFF — им дальше по секрету (raw/hash-form).
+    if request.remote_addr in ("127.0.0.1", "::1") and not (
+        request.headers.get("X-Forwarded-For") or ""
+    ).strip():
+        return True
     expected = os.environ.get("CRON_SECRET", "")
     provided = request.args.get("secret", "")
+    if not provided:
+        # #784 ст.4b-1: mlog-слоты несут секрет в теле POST (_cron_secret,
+        # hash-form №443) — секрет в URL не проходит ценз SECRET_EGRESS
+        # (hash_only сетевые URL не чистит, probe_ua2). Query ?secret=
+        # остаётся для внешних кронов (cron-job.org, raw).
+        body = request.get_json(silent=True) if request.is_json else None
+        if isinstance(body, dict):
+            provided = str(body.get("_cron_secret", "") or "")
     if provided == expected:
         return True
     if not expected:

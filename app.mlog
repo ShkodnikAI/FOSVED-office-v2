@@ -1920,10 +1920,14 @@ pattern NightSlot() -> String {
   // сразу, итог фазы — по статусу задания (поллинг до 25 мин), не по таймауту.
   let mut phase_fail = 0.0
   let _ = AuditLog("night_ua_cycle", "admin", "triggering UA night cycle")
+  // #784 ст.4b-1: itok из URL УБРАН — секрет в mlog-слой не ходит вовсе
+  // (ценз SECRET_EGRESS: hash_only сетевые каналы не чистит — probe_ua2 и
+  // живой ценз ревизии 1). Приёмник _admin_ua_authorized доверяет
+  // loopback-без-XFF (№376, внутренний файр); ?async=1 остаётся (не секрет).
   let ua_body = "{}"
   let mut ua_result = "{}"
   let mut ua_note = ""
-  let ua_start = TryVal(try http_post("http://127.0.0.1:4000/admin-ua/night-cycle?itok=" + AdminUaToken() + "&async=1", ua_body, "application/json", 300.0))
+  let ua_start = TryVal(try http_post("http://127.0.0.1:4000/admin-ua/night-cycle?async=1", ua_body, "application/json", 300.0))
   // #687 A.2: каждый разбор ответа фазы — под TryVal; нечитаемый ответ —
   // фаза FAIL с причиной «ответ не JSON: <первые 120 символов>», phase_fail + 1,
   // остальные фазы выполняются. Причина — redact (ответы недоверенные).
@@ -2285,6 +2289,37 @@ mlogserver {
     return respond("200 analysis complete")
   }
 
+  // ── #784 ст.4b-1: внутренний шов /int/osp-analyze (loopback-only) ──────
+  // lz-слоты (LZGateOSPReferral/HandleLZ/LZInflectionDetect) зовут БЕЗ
+  // секрета: секрет в mlog-слой не ходит вовсе (ценз SECRET_EGRESS —
+  // hash_only сетевые URL/тела не чистит: probe_ua2 + живой ценз ст.4b-1,
+  // ревизия 1). Auth не нужен: маршрут недостижим снаружи — reverse_proxy
+  // 404-ит /int/ (INTERNAL_ONLY_PREFIXES, SEC-1), :10001 не публикуется.
+  // Тело — post-auth-часть публичного /osp/analyze, семантика без изменений.
+  route "/int/osp-analyze" method=POST {
+    let data = json_body()
+    let query = redact(to_string(json_get(data, "query", "")), "all")
+    if redact(query, "hash_only") == redact("", "hash_only") then { return respond("400 empty query") }
+    if redact(query, "hash_only") == redact("ping", "hash_only") then { return respond("200 osp-analyze: ok") }
+    let mut chat_id = redact(to_string(json_get(data, "chat_id", "")), "all")
+    if redact(chat_id, "hash_only") == redact("", "hash_only") then { let chat_id = redact(env("OWNER_TELEGRAM_ID"), "all") }
+    if redact(chat_id, "hash_only") == redact("", "hash_only") then { return respond("400 no chat_id") }
+    let _ = InitDB()
+    let _ = AuditLog("osp_analyze", "osp", "bridge source=" + redact(to_string(json_get(data, "source", "?")), "all") + " type=" + redact(to_string(json_get(data, "type", "")), "all") + " domain=" + redact(to_string(json_get(data, "domain", "")), "all"))
+    let mut reply = TryVal(try HandleOSP(query, chat_id))
+    let seam = TryVal(try CardSeamVerdict("osp", to_string(reply), 0.0))
+    if starts_with(redact(seam, "all"), "OK|") or starts_with(redact(seam, "all"), "FAIL|") then {
+      let stripped = CardTailStrip(to_string(reply))
+      if stripped != "" then { reply = stripped }
+    }
+    if redact(to_string(reply), "hash_only") == redact("()", "hash_only") or redact(reply, "hash_only") == redact("", "hash_only") then {
+      let _ = TryVal(try AuditLog("osp_empty_reply", "osp", "query=" + substring(query, 0.0, 80.0) + " seam=" + substring(to_string(seam), 0.0, 40.0) + " len=" + to_string(length(to_string(reply)))))
+      return respond("500 osp bridge: empty reply")
+    }
+    let _ = SendReport(reply, "osp", query, "3.0", chat_id)
+    return respond("200 analysis complete")
+  }
+
   // ── #446 A.1: OSP→LZ мост — POST /lz/telegram ─────────────────────────
   // Решение владельца 2026-10-02: построить. «/osp tg» (dept/osp.mlog
   // OSPTelegramSearch) раньше ходил на несуществующий Flask-роут
@@ -2299,6 +2334,21 @@ mlogserver {
   route "/lz/telegram" method=POST {
     let secret = redact(query_param("secret"), "hash_only")
     if SecretMatches(secret, "CRON_SECRET") == false then { return respond("403 Forbidden") }
+    let data = json_body()
+    let q = redact(to_string(json_get(data, "query", "")), "all")
+    if redact(q, "hash_only") == redact("", "hash_only") then { return respond("400 empty query") }
+    let chat_id = redact(to_string(json_get(data, "chat_id", "0")), "all")
+    let _ = InitDB()
+    let _ = AuditLog("lz_telegram_bridge", "lz", "osp tg-search bridge (naryad #446 A.1)")
+    let result = LZTelegramSearch(q, chat_id)
+    return respond(json_encode({response: result}))
+  }
+
+  // ── #784 ст.4b-1: внутренний шов /int/lz-telegram (loopback-only) ─────
+  // OSPTelegramSearch зовёт БЕЗ секрета (секрет в mlog-слой не ходит —
+  // ценз SECRET_EGRESS); недостижим снаружи: reverse_proxy 404-ит /int/
+  // (SEC-1), :10001 не публикуется. Тело — post-auth-часть /lz/telegram.
+  route "/int/lz-telegram" method=POST {
     let data = json_body()
     let q = redact(to_string(json_get(data, "query", "")), "all")
     if redact(q, "hash_only") == redact("", "hash_only") then { return respond("400 empty query") }
@@ -4686,7 +4736,10 @@ pattern WebhookBody() -> String {
     // JSON-файлом документом. Та же выкладка, что идёт с утренним брифом.
     if starts_with(text, "/forge-export") then {
       let _ = RecordUserMessage(chat_id, "dev", text)
-      let resp_x = TryVal(try http_post("http://127.0.0.1:4000/forge/export-state?secret=" + env("CRON_SECRET"), json_encode({chat_id: chat_id}), "application/json"))
+      // #784 ст.4b-1: секрет из URL УБРАН (в mlog-слой не ходит — ценз
+      // SECRET_EGRESS); приёмник cron_secret_ok доверяет loopback-без-XFF
+      // (№376, внутренний файр)
+      let resp_x = TryVal(try http_post("http://127.0.0.1:4000/forge/export-state", json_encode({chat_id: chat_id}), "application/json"))
       if to_string(resp_x) == "()" then {
         let _ = SendTelegramReply(chat_id, "ОТКАЗ: export-плоскость недоступна (llm_proxy не отвечает).")
       } else {

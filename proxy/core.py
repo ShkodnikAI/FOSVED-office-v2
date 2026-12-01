@@ -221,7 +221,24 @@ def _admin_ua_authorized():
     if header_token and hmac.compare_digest(header_token, token):
         return True
     itok = request.args.get("itok", "")
-    return bool(itok) and hmac.compare_digest(itok, _admin_ua_token_hash(token))
+    if itok and hmac.compare_digest(itok, _admin_ua_token_hash(token)):
+        return True
+    # #784 ст.4b-1: loopback-файр без XFF — доверенный контекст (№376):
+    # mlog NightSlot зовёт night-cycle с loopback без заголовков (их в mlog
+    # нет — см. отклонение наряда в докстринге выше), секрет в mlog-слой не
+    # ходит вовсе (ценз SECRET_EGRESS). itok-каналы ниже — для проксированных
+    # вызовов (XFF = 127.0.0.1 возможен только от своего же прокси).
+    if not (request.headers.get("X-Forwarded-For") or "").strip():
+        return True
+    # #784 ст.4b-1: канал 3 — тело POST (_itok, тот же hash со scope
+    # ":admin-ua"): hash_only сетевые URL не чистит (ценз SECRET_EGRESS,
+    # probe_ua2), mlog http_post тело дать может (в отличие от заголовков).
+    body = request.get_json(silent=True) if request.is_json else None
+    if isinstance(body, dict):
+        bitok = str(body.get("_itok", "") or "")
+        if bitok and hmac.compare_digest(bitok, _admin_ua_token_hash(token)):
+            return True
+    return False
 
 def _verify_webhook_secret():
     """Verify Telegram webhook secret token header."""

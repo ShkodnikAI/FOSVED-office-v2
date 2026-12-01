@@ -119,6 +119,13 @@ class TestAdminUaTokenGuards:
         calls = self._mlog_admin_ua_calls()
         assert len(calls) >= 15, f"ожидались ночные + ручные вызовы admin-ua, найдено {len(calls)}"
         for l in calls:
+            # #784 ст.4b-1: ночной вызов NightSlot (/admin-ua/night-cycle?async=1)
+            # БЕЗ токена — секрет в mlog-слой не ходит вовсе (ценз
+            # SECRET_EGRESS), приёмник доверяет loopback-без-XFF (№376).
+            if "night-cycle?async=1" in l:
+                assert "itok=" not in l and "AdminUaToken()" not in l, (
+                    f"ночной вызов должен быть без токена (ст.4b-1): {l}")
+                continue
             assert "itok=" in l or "AdminUaToken()" in l, f"вызов без токена: {l}"
 
     def test_admin_ua_token_pattern(self):
@@ -223,22 +230,34 @@ class TestAdminUaAuth:
         r = client.get(f"/admin-ua/scan?itok={self._itok()}")
         assert r.status_code == 200
 
-    def test_without_token_401(self, client):
+    def test_loopback_fire_without_token_200(self, client):
+        """#784 ст.4b-1: loopback-файр без XFF — доверенный контекст (№376):
+        mlog-слоты зовут без заголовков, секрет в mlog-слой не ходит."""
         r = client.get("/admin-ua/scan")
+        assert r.status_code == 200
+
+    def test_without_token_proxied_401(self, client):
+        """Вход через reverse_proxy (XFF присутствует) без токена — 401."""
+        r = client.get("/admin-ua/scan", headers={"X-Forwarded-For": "127.0.0.1"})
         assert r.status_code == 401
 
     def test_wrong_header_401(self, client):
-        r = client.get("/admin-ua/scan", headers={"X-Internal-Token": "wrong-token"})
+        # XFF=127.0.0.1 — проксированный петлевой вызов: мимо loopback-файра,
+        # токен-каналы проверяются честно
+        r = client.get("/admin-ua/scan", headers={"X-Internal-Token": "wrong-token",
+                                                  "X-Forwarded-For": "127.0.0.1"})
         assert r.status_code == 401
 
     def test_wrong_itok_401(self, client):
-        r = client.get("/admin-ua/scan?itok=deadbeefdeadbeef")
+        r = client.get("/admin-ua/scan?itok=deadbeefdeadbeef",
+                       headers={"X-Forwarded-For": "127.0.0.1"})
         assert r.status_code == 401
 
     def test_token_of_other_scope_does_not_open(self, client):
         """Токен другого scope (прецедент #442: невзаимозаменяемость)."""
         other = hashlib.sha256((self.TOKEN + ":repos").encode()).hexdigest()[:16]
-        r = client.get(f"/admin-ua/scan?itok={other}")
+        r = client.get(f"/admin-ua/scan?itok={other}",
+                       headers={"X-Forwarded-For": "127.0.0.1"})
         assert r.status_code == 401
 
     def test_external_ip_with_valid_token_401(self, client):
@@ -258,7 +277,9 @@ class TestAdminUaAuth:
 
     def test_bearer_is_not_enough(self, client):
         """Bearer API_SECRET не открывает /admin-ua/ (нужен именно внутренний токен)."""
-        r = client.get("/admin-ua/scan", headers={"Authorization": "Bearer test-secret-123"})
+        r = client.get("/admin-ua/scan",
+                       headers={"Authorization": "Bearer test-secret-123",
+                                "X-Forwarded-For": "127.0.0.1"})
         assert r.status_code == 401
 
 

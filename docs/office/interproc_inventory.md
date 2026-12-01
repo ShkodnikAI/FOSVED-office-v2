@@ -36,16 +36,16 @@
 | Паттернов (вхождений) | 1424 |
 | Уникальных имён паттернов | 1340 |
 | Конфиг-блоков верхнего уровня с env | 6 |
-| Паттернов-источников всего | 215 |
-| env/env_or-читатели (имена) | 36 |
+| Паттернов-источников всего | 212 |
+| env/env_or-читатели (имена) | 31 |
 | Возврат вывода LLM (call_llm) | 177 |
 | Читатели ввода запроса (json_body/query_param) | 3 |
 | Паттернов-стоков (уникальных имён) | 98 |
-| HTTP-маршрутов serve | 72 |
-| Транзитивных потоков источник→сток | 313 |
-| Прямых рёбер «источник→сток» | 110 |
-| Швов — источников, чьё значение достигает стока в ДРУГОМ теле | 187 |
-| Интра-процедурных потоков (источник и сток в одном теле — видит аудит сегодня) | 21 |
+| HTTP-маршрутов serve | 74 |
+| Транзитивных потоков источник→сток | 310 |
+| Прямых рёбер «источник→сток» | 106 |
+| Швов — источников, чьё значение достигает стока в ДРУГОМ теле | 185 |
+| Интра-процедурных потоков (источник и сток в одном теле — видит аудит сегодня) | 18 |
 
 **Классы источников и стоков** (определения наряда п.1):
 источник = паттерн, возвращающий `env`/`env_or` (секрет или конфиг), вывод
@@ -66,7 +66,7 @@
 | `db` | dept/forge_create_bridge.mlog:19 | `DATABASE_URL` |
 | `db` | dept/osp.mlog:48 | `DATABASE_URL` |
 
-### 2.1 Паттерны-источники: env / env_or (36)
+### 2.1 Паттерны-источники: env / env_or (31)
 
 | Паттерн | Файл:строка | env-переменные | Вид |
 |---|---|---|---|
@@ -80,20 +80,15 @@
 | `ForgeCheckPipeline` | dept/forge.mlog:882 | `FORGE_RUN_ENABLED` | env |
 | `ForgeCreateRepo` | dept/forge.mlog:121 | `FORGE_GITHUB_OWNER` | env |
 | `ForgeReposDir` | dept/forge.mlog:18 | `FORGE_REPOS_DIR` | env |
-| `GoldenEvalsSlot` | dept/scheduler.mlog:502 | `CRON_SECRET` | env |
-| `HandleLZ` | dept/lz.mlog:220 | `CRON_SECRET` | env |
 | `LZDailyDigest` | dept/lz.mlog:1353 | `OWNER_TELEGRAM_ID` | env |
-| `LZGateOSPReferral` | dept/lz.mlog:141 | `CRON_SECRET` | env |
-| `LZInflectionDetect` | dept/lz.mlog:900 | `CRON_SECRET` | env |
 | `LZProvRecord` | dept/lz.mlog:697 | `METALOGOS_LLM_MODEL`, `METALOGOS_LLM_PROVIDER` | env_or |
 | `NightLzPhase` | app.mlog:1826 | `OWNER_TELEGRAM_ID` | env |
 | `NightTickSlot` | dept/scheduler.mlog:949 | `CRON_SECRET` | env |
-| `OSPTelegramSearch` | dept/osp.mlog:1288 | `CRON_SECRET` | env |
-| `OnlinerWarmSlot` | dept/scheduler.mlog:491 | `CRON_SECRET`, `SHOP_ENABLED` | env |
+| `OnlinerWarmSlot` | dept/scheduler.mlog:491 | `SHOP_ENABLED` | env |
 | `OutboxFlush` | dept/scheduler.mlog:598 | `OWNER_TELEGRAM_ID` | env |
 | `OwnerTelegramId` | dept/utils.mlog:535 | `OWNER_TELEGRAM_ID` | env |
 | `RenderUrl` | dept/utils.mlog:531 | `RENDER_URL` | env_or |
-| `ReposAccessToken` | app.mlog:2130 | `CRON_SECRET` | env |
+| `ReposAccessToken` | app.mlog:2134 | `CRON_SECRET` | env |
 | `RequireInternalAuth` | app.mlog:857 | `INTERNAL_API_TOKEN` | env_or |
 | `RequireInternalAuth` | dogfood_staging.mlog:624 | `INTERNAL_API_TOKEN` | env_or |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | `TELEGRAM_BOT_TOKEN` | env |
@@ -105,7 +100,7 @@
 | `TavilyDailyBudget` | dept/utils.mlog:434 | `OSP_TAVILY_DAILY_BUDGET` | env_or |
 | `TavilyKey` | dept/utils.mlog:409 | `TAVILY_API_KEY` | env_or |
 | `TgToken` | dept/utils.mlog:402 | `TELEGRAM_BOT_TOKEN` | env |
-| `WebhookBody` | app.mlog:2871 | `CRON_SECRET`, `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
+| `WebhookBody` | app.mlog:2921 | `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
 | `_RunInScratch` | dept/forge.mlog:1082 | `METALOGOS_EXEC_TIMEOUT_SECS` | env |
 | `_RunMemLimitKB` | dept/forge.mlog:985 | `FORGE_RUN_VLIMIT_KB` | env |
 
@@ -117,9 +112,9 @@
 
 | Паттерн | Файл:строка | Вид |
 |---|---|---|
-| `ReposAccessGuard` | app.mlog:2136 | query_param |
-| `ReposTaskPage` | app.mlog:2801 | query_param |
-| `WebhookBody` | app.mlog:2871 | json_body |
+| `ReposAccessGuard` | app.mlog:2140 | query_param |
+| `ReposTaskPage` | app.mlog:2851 | query_param |
+| `WebhookBody` | app.mlog:2921 | json_body |
 
 ### 2.4 Паттерны-стоки (98 уникальных имён)
 
@@ -175,7 +170,7 @@
 | `NightLzPhase` | app.mlog:1826 | http_post |
 | `NightSlot` | app.mlog:1876 | http_post |
 | `NightSlot` | dogfood_staging.mlog:122 |  |
-| `NightTickCore` | app.mlog:6183 | respond |
+| `NightTickCore` | app.mlog:6236 | respond |
 | `NightTickSlot` | dept/scheduler.mlog:949 | http_get, http_post |
 | `NotifyDevHotfix` | dept/qa.mlog:1818 | send_message |
 | `OSPBenchFetchSet` | dept/osp.mlog:3127 | http_get |
@@ -196,7 +191,7 @@
 | `RenderCardPdfViaProxy` | dept/visual.mlog:1030 | http_post |
 | `RenderCardPngViaProxy` | dept/visual.mlog:1062 | http_post |
 | `RenderSvgPdfViaProxy` | dept/visual.mlog:1048 | http_post |
-| `ReposTaskPage` | app.mlog:2801 | respond |
+| `ReposTaskPage` | app.mlog:2851 | respond |
 | `ReviewQueueCard` | app.mlog:704 | http_post |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | http_post |
 | `RouteAmbiguous` | dept/route_eval.mlog:99 | http_post |
@@ -229,7 +224,7 @@
 | `TavilySearch` | dept/utils.mlog:461 | http_post |
 | `UpdateConsensus` | app.mlog:1410 | write_file |
 | `UpdateConsensus` | dogfood_staging.mlog:1508 | write_file |
-| `WebhookBody` | app.mlog:2871 | http_get, http_post, respond, send_message, write_file |
+| `WebhookBody` | app.mlog:2921 | http_get, http_post, respond, send_message, write_file |
 | `YanaAutoMemorize` | dogfood_staging.mlog:2156 | http_post |
 | `YanaAutoMemorize` | dept/yana.mlog:511 | http_post |
 | `YanaCheckShop` | dogfood_staging.mlog:2208 | http_post |
@@ -245,7 +240,7 @@
 | `call_python` | app.mlog:1775 | http_post |
 | `call_python` | dogfood_staging.mlog:2455 | http_post |
 
-### 2.5 Прямые рёбра «источник → сток» (110; redact — эвристика той же строки)
+### 2.5 Прямые рёбра «источник → сток» (106; redact — эвристика той же строки)
 
 | Источник | Сток-паттерн | Сток-библиотеки | redact на call-site |
 |---|---|---|---|
@@ -269,7 +264,6 @@
 | `ForgeReposDir` | `ForgeRollback` (dept/forge.mlog:332) | exec | **нет** |
 | `ForgeCheckPipeline` | `ForgeWriteFiles` (dept/forge.mlog:248) | exec, write_file | **нет** |
 | `ForgeReposDir` | `ForgeWriteFiles` (dept/forge.mlog:248) | exec, write_file | **нет** |
-| `GoldenEvalsSlot` | `GoldenEvalsSlot` (dept/scheduler.mlog:502) | http_post | **нет** |
 | `SendTelegramReply` | `HandleDesignImage` (app.mlog:1237) | http_post | **нет** |
 | `SendTelegramReply` | `HandleDesignImage` (dogfood_staging.mlog:1003) | http_post | **нет** |
 | `HandleLZ` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
@@ -284,18 +278,16 @@
 | `LZGateOSPReferral` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZGeopoliticsScan` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZGithubUpdates` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
-| `LZInflectionDetect` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZLeakedRoadmap` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZOrderOfBattle` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZPoliticsScan` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
-| `LZTavilySearch` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
+| `LZTavilySearch` | `HandleLZ` (dept/lz.mlog:220) | http_post | да |
 | `LZTelegramSearch` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `TeamSecondPass` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `HandleMiniAppAction` | `HandleMiniAppAction` (dept/miniapp.mlog:324) | send_message | **нет** |
 | `LZDailyDigest` | `LZDailyDigest` (dept/lz.mlog:1353) | http_post | **нет** |
 | `TavilyKey` | `LZFactpack` (dept/lz.mlog:1041) | http_post | **нет** |
 | `LZGateOSPReferral` | `LZGateOSPReferral` (dept/lz.mlog:141) | http_post | да |
-| `LZInflectionDetect` | `LZInflectionDetect` (dept/lz.mlog:900) | http_post | **нет** |
 | `LZLlm` | `LZInflectionDetect` (dept/lz.mlog:900) | http_post | да |
 | `LZProvRecord` | `LZInflectionDetect` (dept/lz.mlog:900) | http_post | **нет** |
 | `OwnerTelegramId` | `LzDailySlot` (dept/scheduler.mlog:443) | http_post | **нет** |
@@ -303,13 +295,12 @@
 | `NightLzPhase` | `NightLzPhase` (app.mlog:1826) | http_post | **нет** |
 | `AdminUaToken` | `NightSlot` (app.mlog:1876) | http_post | **нет** |
 | `NightLzPhase` | `NightSlot` (app.mlog:1876) | http_post | **нет** |
-| `NightTickSlot` | `NightTickCore` (app.mlog:6183) | respond | **нет** |
+| `NightTickSlot` | `NightTickCore` (app.mlog:6236) | respond | **нет** |
 | `NightTickSlot` | `NightTickSlot` (dept/scheduler.mlog:949) | http_get, http_post | **нет** |
-| `OSPTelegramSearch` | `OSPTelegramSearch` (dept/osp.mlog:1288) | http_post | **нет** |
 | `OnlinerWarmSlot` | `OnlinerWarmSlot` (dept/scheduler.mlog:491) | http_post | **нет** |
 | `ArchiveChannelId` | `PublishToArchive` (dept/utils.mlog:158) | http_post | **нет** |
 | `RenderUrl` | `PublishToArchive` (dept/utils.mlog:158) | http_post | **нет** |
-| `ReposTaskPage` | `ReposTaskPage` (app.mlog:2801) | respond | да |
+| `ReposTaskPage` | `ReposTaskPage` (app.mlog:2851) | respond | да |
 | `ReviewQueueCard` | `ReviewQueueCard` (app.mlog:704) | http_post | **нет** |
 | `SendTelegramReply` | `ReviewQueueCard` (app.mlog:704) | http_post | **нет** |
 | `ReviewQueueCard` | `ReviewQueueCard` (dogfood_staging.mlog:504) | http_post | **нет** |
@@ -329,28 +320,28 @@
 | `TavilyCacheTtlMin` | `TavilySearch` (dept/utils.mlog:461) | http_post | **нет** |
 | `TavilyDailyBudget` | `TavilySearch` (dept/utils.mlog:461) | http_post | **нет** |
 | `TavilyKey` | `TavilySearch` (dept/utils.mlog:461) | http_post | **нет** |
-| `AdminBuild` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `AdminProposals` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `AdminTour` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `CROAudit` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `DebriefDepartment` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `EveningSummary` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `GetRelevantIdeas` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleAdmin` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleFinance` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleKavalnya` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleLZ` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleMarketing` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleMiniAppAction` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleOSP` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleVisual` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `LZAllScan` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `LZDeepResearcherProfile` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `LZDeepScan` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `ReviewQueueCard` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `SendTelegramReply` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | да |
-| `SendTyping` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `WebhookBody` | `WebhookBody` (app.mlog:2871) | http_get, http_post, respond, send_message, write_file | да |
+| `AdminBuild` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `AdminProposals` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `AdminTour` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `CROAudit` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `DebriefDepartment` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `EveningSummary` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `GetRelevantIdeas` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleAdmin` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleFinance` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleKavalnya` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleLZ` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleMarketing` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleMiniAppAction` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleOSP` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleVisual` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `LZAllScan` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `LZDeepResearcherProfile` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `LZDeepScan` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | да |
+| `ReviewQueueCard` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `SendTelegramReply` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | да |
+| `SendTyping` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `WebhookBody` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | да |
 | `SendTelegramReply` | `YanaCheckShop` (dogfood_staging.mlog:2208) | http_post | **нет** |
 | `SendTelegramReply` | `YanaCheckShop` (dept/yana.mlog:558) | http_post | да |
 | `TavilyKey` | `YanaNewsFreshnessBlock` (dept/yana.mlog:212) | http_post | **нет** |
@@ -360,7 +351,7 @@
 | `_RunInScratch` | `_RunInScratch` (dept/forge.mlog:1082) | write_file | **нет** |
 | `_RunMemLimitKB` | `_RunInScratch` (dept/forge.mlog:1082) | write_file | **нет** |
 
-### 2.6 Интра-процедурные потоки — источник и сток в одном теле (21)
+### 2.6 Интра-процедурные потоки — источник и сток в одном теле (18)
 
 Эти потоки интра-процедурный аудит видит уже сегодня (базовая линия #633).
 
@@ -371,21 +362,18 @@
 | `SendTyping` | dogfood_staging.mlog:487 | env | http_post |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | env | http_post |
 | `NightLzPhase` | app.mlog:1826 | env | http_post |
-| `ReposTaskPage` | app.mlog:2801 | query_param | respond |
-| `WebhookBody` | app.mlog:2871 | env, json_body, llm | http_get, http_post, respond, send_message, write_file |
+| `ReposTaskPage` | app.mlog:2851 | query_param | respond |
+| `WebhookBody` | app.mlog:2921 | env, json_body, llm | http_get, http_post, respond, send_message, write_file |
 | `AdminTour` | dept/admin.mlog:771 | llm | http_get |
 | `ForgeCreateRepo` | dept/forge.mlog:121 | env | http_post |
 | `_RunInScratch` | dept/forge.mlog:1082 | env | write_file |
-| `LZGateOSPReferral` | dept/lz.mlog:141 | env, llm | http_post |
-| `HandleLZ` | dept/lz.mlog:220 | env, llm | http_post |
-| `LZInflectionDetect` | dept/lz.mlog:900 | env | http_post |
+| `LZGateOSPReferral` | dept/lz.mlog:141 | llm | http_post |
+| `HandleLZ` | dept/lz.mlog:220 | llm | http_post |
 | `LZDailyDigest` | dept/lz.mlog:1353 | env, llm | http_post |
 | `HandleMiniAppAction` | dept/miniapp.mlog:324 | llm | send_message |
-| `OSPTelegramSearch` | dept/osp.mlog:1288 | env | http_post |
 | `CollectNewsSlot` | dept/scheduler.mlog:469 | env | http_get |
 | `ShopTickSlot` | dept/scheduler.mlog:479 | env | http_post |
 | `OnlinerWarmSlot` | dept/scheduler.mlog:491 | env | http_post |
-| `GoldenEvalsSlot` | dept/scheduler.mlog:502 | env | http_post |
 | `NightTickSlot` | dept/scheduler.mlog:949 | env | http_get, http_post |
 
 ## 3. Классификация env-переменных офиса
@@ -403,6 +391,20 @@ proxy/core.py:163). Классы:
 | **Конфиг (не секреты)** | `RENDER_URL`, `SHOP_ENABLED`, `OSP_TAVILY_DAILY_BUDGET`, `OSP_TAVILY_CACHE_MIN`, `METALOGOS_LLM_MODEL`, `METALOGOS_LLM_PROVIDER`, `METALOGOS_EXEC_TIMEOUT_SECS`, `FORGE_REPOS_DIR`, `FORGE_RUN_ENABLED`, `FORGE_RUN_VLIMIT_KB`, `FORGE_GITHUB_OWNER`, `FNP_*`, `TEAM_MAX_CONSULTS`, `TEAM_MAX_LLM_CALLS`, `DATABASE_URL` | Пороги, флаги, пути; `DATABASE_URL` — строка подключения (может нести креды СУБД, но в офисе это `sqlite:...`) |
 
 ## 4. Трассировка `TELEGRAM_BOT_TOKEN`
+
+> **#784 ст.4a (2026-12-01):** токен больше НЕ пересекает mlog-слой —
+> 28 mlog-вызовов `api.telegram.org/bot<TgToken()>/…` заменены внутренним
+> шлюзом `:4000/tg-api/<method>` (proxy/routes_core.py, белый список
+> методов, токен живёт в python). Трассировка ниже — историческая
+> (как класс выглядел до ст.4a); живые потоки TgToken→http_post из
+> поверхности ушли (см. §2.5).
+
+> **#784 ст.4a (2026-12-01):** токен больше НЕ пересекает mlog-слой —
+> 28 mlog-вызовов `api.telegram.org/bot<TgToken()>/…` заменены внутренним
+> шлюзом `:4000/tg-api/<method>` (proxy/routes_core.py, белый список
+> методов, токен живёт в python). Трассировка ниже — историческая
+> (как класс выглядел до ст.4a); живые потоки TgToken→http_post из
+> поверхности ушли (см. §2.5).
 
 > **#784 ст.4a (2026-12-01):** токен больше НЕ пересекает mlog-слой —
 > 28 mlog-вызовов `api.telegram.org/bot<TgToken()>/…` заменены внутренним
