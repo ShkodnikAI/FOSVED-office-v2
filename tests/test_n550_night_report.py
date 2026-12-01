@@ -116,17 +116,15 @@ class TestAdminUaTokenGuards:
         return calls
 
     def test_all_admin_ua_calls_have_token(self):
+        """#784 ст.4b-2: ВСЕ mlog-вызовы admin-ua БЕЗ токена — секрет в
+        mlog-слой не ходит вовсе (ценз SECRET_EGRESS/PII_EGRESS, hash_only
+        сетевые URL не чистит); приёмник _admin_ua_authorized доверяет
+        loopback-без-XFF (№376, ст.4b-1). itok в URL = регресс ценза."""
         calls = self._mlog_admin_ua_calls()
         assert len(calls) >= 15, f"ожидались ночные + ручные вызовы admin-ua, найдено {len(calls)}"
         for l in calls:
-            # #784 ст.4b-1: ночной вызов NightSlot (/admin-ua/night-cycle?async=1)
-            # БЕЗ токена — секрет в mlog-слой не ходит вовсе (ценз
-            # SECRET_EGRESS), приёмник доверяет loopback-без-XFF (№376).
-            if "night-cycle?async=1" in l:
-                assert "itok=" not in l and "AdminUaToken()" not in l, (
-                    f"ночной вызов должен быть без токена (ст.4b-1): {l}")
-                continue
-            assert "itok=" in l or "AdminUaToken()" in l, f"вызов без токена: {l}"
+            assert "itok=" not in l and "AdminUaToken()" not in l, (
+                f"вызов с токеном — private-egress (ценз ст.4b-2): {l}")
 
     def test_admin_ua_token_pattern(self):
         seg = "\n".join(_code_lines(ADMIN))

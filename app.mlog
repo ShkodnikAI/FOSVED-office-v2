@@ -637,7 +637,7 @@ pattern RecordAssistantMessage(chat_id: String, dept: String, text: String) -> S
 // отказ/таймаут прокси молча игнорируется — диалог не блокируется.
 pattern SaveDialogV2(session_id: String, role: String, dept: String, content: String) -> String {
   let body = json_encode({session_id: session_id, role: role, dept: dept, content: content, source: "app.mlog"})
-  let result = TryVal(try http_post("http://127.0.0.1:4000/dialog/message", body, "application/json", 3.0))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/dialog/message", redact(body, "all"), "application/json", 3.0))
   if to_string(result) == "()" then { return "" }
   return result
 }
@@ -651,7 +651,7 @@ pattern SendTelegramReply(chat_id: String, text: String) -> String {
   // #784 SEC-A ст.2: текст моется до стока (ценз 0.40.x, PII_EGRESS;
   // проба: обычный текст не искажается, числовой chat_id не маскируется)
   let body = json_encode({chat_id: to_float(chat_id), text: redact(text, "all")})
-  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body, "all"), "application/json"))
   return result
 }
 
@@ -667,11 +667,11 @@ pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {
   let text = redact(text, "all")
   let escaped = EscapeMarkdownV2Simple(text)
   let body = json_encode({chat_id: to_float(chat_id), text: escaped, parse_mode: "MarkdownV2"})
-  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body, "all"), "application/json"))
   if to_string(result) == "()" then {
     // Network error caught by try — fallback to plain text directly
     let body2 = json_encode({chat_id: to_float(chat_id), text: text})
-    let result2 = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body2, "application/json"))
+    let result2 = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body2, "all"), "application/json"))
     return result2
   }
   let parsed = parse_json(result)
@@ -679,7 +679,7 @@ pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {
   if ok != "true" then {
     // Telegram rejected MarkdownV2 formatting — fallback to plain text
     let body2 = json_encode({chat_id: to_float(chat_id), text: text})
-    let result2 = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body2, "application/json"))
+    let result2 = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body2, "all"), "application/json"))
     return result2
   }
   return result
@@ -733,13 +733,13 @@ pattern ReviewQueueCard(chat_id: String) -> String {
   if length(kb) > 0.0 then { let kb = substring(kb, 0.0, length(kb) - 1.0) }
   let text_esc = JsonEscapeText(text)
   let body2 = "{\"chat_id\": " + to_string(to_float(chat_id)) + ", \"text\": \"" + text_esc + "\", \"reply_markup\": {\"inline_keyboard\": [" + kb + "]}}"
-  let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body2, "application/json"))
+  let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body2, "all"), "application/json"))
   return "ok"
 }
 
 pattern CallLLMProxy(dept: String, messages: String) -> String {
   let body = json_encode({dept: dept, messages: parse_json(messages)})
-  let result = TryVal(try http_post("http://127.0.0.1:4000/ask", body, "application/json", 240.0))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/ask", redact(body, "all"), "application/json", 240.0))
   if to_string(result) == "()" then { return "" }
   return result
 }
@@ -963,7 +963,7 @@ pattern CallLLMResilient(dept: String, messages: String) -> String {
             if to_string(body) == "()" then {
               last_error = "json_encode body crashed"
             } else {
-              let result = TryVal(try http_post("http://127.0.0.1:4000/ask", body, "application/json", 240.0))
+              let result = TryVal(try http_post("http://127.0.0.1:4000/ask", redact(body, "all"), "application/json", 240.0))
               if to_string(result) == "()" then {
                 last_error = "no response from " + model
                 let _ = TryVal(try MarkModelFail(model))
@@ -1756,7 +1756,7 @@ pattern DetectDepartment(text: String) -> String {
 
   // Russian keyword detection via proxy
   let body = json_encode({text: lower_text})
-  let result = TryVal(try http_post("http://127.0.0.1:4000/detect-dept", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/detect-dept", redact(body, "all"), "application/json"))
   if to_string(result) == "()" then { return "" }
   let detected = redact(to_string(json_get(parse_json(result), "dept", "")), "all")
   if detected != "" then { return detected }
@@ -1833,7 +1833,7 @@ pattern NightLzPhase() -> String {
   }
   let _ = AuditLog("night_lz_daily", "lz", "triggering lz-daily from night cycle")
   let lz_body = json_encode({owner_id: env("OWNER_TELEGRAM_ID"), deliver: "none"})
-  let lz_raw = TryVal(try http_post("http://127.0.0.1:4000/scheduler/lz-daily", lz_body, "application/json", 240.0))
+  let lz_raw = TryVal(try http_post("http://127.0.0.1:4000/scheduler/lz-daily", redact(lz_body, "all"), "application/json", 240.0))
   let _ = NightPhaseMark("lz")
   let lz_val = to_string(lz_raw)
   if lz_val == "()" then {
@@ -1940,7 +1940,7 @@ pattern NightSlot() -> String {
     // решения на недоверенных данных — через redact-fingerprint (№327-класс,
     // идиома dept/utils.mlog:343-352; унифицировано с PollJobStatus)
     if redact(ua_job, "hash_only") != redact("", "hash_only") and redact(ua_job, "hash_only") != redact("null", "hash_only") then {
-      let ua_poll = PollJobStatus("http://127.0.0.1:4000/admin-ua/night-cycle/status", "job=" + ua_job + "&itok=" + AdminUaToken())
+      let ua_poll = PollJobStatus("http://127.0.0.1:4000/admin-ua/night-cycle/status", "job=" + ua_job)
       let ua_poll_json = TryVal(try parse_json(to_string(ua_poll)))
       if redact(to_string(ua_poll_json), "hash_only") == redact("()", "hash_only") then {
         phase_fail = phase_fail + 1.0
@@ -2016,7 +2016,7 @@ pattern NightSlot() -> String {
   // Phase 2: Memory Maintenance
   // #687 A.2: разбор ответа под TryVal — не-JSON не роняет слот.
   let mem_body = "{}"
-  let mut mem_result = TryVal(try http_post("http://127.0.0.1:4000/memory/maintenance", mem_body, "application/json"))
+  let mut mem_result = TryVal(try http_post("http://127.0.0.1:4000/memory/maintenance", redact(mem_body, "all"), "application/json"))
   if to_string(mem_result) == "()" then { mem_result = "{}" }
   let mut mem_summary = "Memory maintenance failed"
   let mem_json = TryVal(try parse_json(to_string(mem_result)))
@@ -2051,7 +2051,7 @@ pattern NightSlot() -> String {
   // #687 роняли слот целиком — фаза ключей с 23.10 не выполнялась никогда);
   // не-JSON — фаза FAIL с причиной, запись итога не теряется.
   let keys_body = "{}"
-  let mut keys_result = TryVal(try http_post("http://127.0.0.1:4000/admin/keys/night-check", keys_body, "application/json", 120.0))
+  let mut keys_result = TryVal(try http_post("http://127.0.0.1:4000/admin/keys/night-check", redact(keys_body, "all"), "application/json", 120.0))
   let mut keys_summary = "недоступна (нет ответа от admin/keys/night-check)"
   if to_string(keys_result) == "()" then {
     phase_fail = phase_fail + 1.0
@@ -2605,7 +2605,7 @@ mlogserver {
     if SecretMatches(secret, "CRON_SECRET") == false then { return respond("403 Forbidden") }
     let _ = AuditLog("cron_lz_daily", "lz", "LZ daily scan triggered by cron")
     let body = json_encode({owner_id: env("OWNER_TELEGRAM_ID")})
-    let result = TryVal(try http_post("http://127.0.0.1:4000/scheduler/lz-daily", body, "application/json", 240.0))
+    let result = TryVal(try http_post("http://127.0.0.1:4000/scheduler/lz-daily", redact(body, "all"), "application/json", 240.0))
   }
 
   // F-2: Reminder delivery cron — called every 5 minutes by external scheduler
@@ -2651,7 +2651,7 @@ mlogserver {
     if SecretMatches(secret, "CRON_SECRET") == false then { return respond("403 Forbidden") }
     let _ = AuditLog("cron_admin_reply", "admin", "admin morning reply triggered by cron")
     let body = json_encode({owner_id: env("OWNER_TELEGRAM_ID")})
-    let result = TryVal(try http_post("http://127.0.0.1:4000/scheduler/admin-morning-reply", body, "application/json", 240.0))
+    let result = TryVal(try http_post("http://127.0.0.1:4000/scheduler/admin-morning-reply", redact(body, "all"), "application/json", 240.0))
     return respond("200 ok")
   }
 
@@ -2975,7 +2975,7 @@ pattern WebhookBody() -> String {
     if redact(voice_file_id, "hash_only") != redact("", "hash_only") then {
       let _ = AuditLog("voice_received", "voice", "")
       let stt_body = json_encode({file_id: voice_file_id})
-      let stt_result = TryVal(try http_post("http://127.0.0.1:4000/stt", stt_body, "application/json"))
+      let stt_result = TryVal(try http_post("http://127.0.0.1:4000/stt", redact(stt_body, "all"), "application/json"))
       if redact(to_string(stt_result), "hash_only") == redact("()", "hash_only") then {
         let _ = SendTelegramReply(chat_id, "Ошибка распознавания: STT-прокси недоступен.")
         return respond("200 ok")
@@ -3024,7 +3024,7 @@ pattern WebhookBody() -> String {
           }
           // Скачиваем binary через proxy (base64-кодированный)
           let dl_body = json_encode({file_path: file_path})
-          let dl_result = TryVal(try http_post("http://127.0.0.1:4000/download-telegram-file", dl_body, "application/json", 120.0))
+          let dl_result = TryVal(try http_post("http://127.0.0.1:4000/download-telegram-file", redact(dl_body, "all"), "application/json", 120.0))
           // НАРЯД #365 A.2: неудача скачивания — не выход, а запасной путь
           // /extract-document. «Не удалось» — только если отказал и он.
           let mut pdf_b64 = ""
@@ -3036,7 +3036,7 @@ pattern WebhookBody() -> String {
             // Fallback: используем старый extract-document
             let _ = SendTelegramReply(chat_id, "PDF получен. Извлекаю текст через прокси...")
             let doc_body = json_encode({file_id: doc_file_id, file_name: doc_name})
-            let doc_result = TryVal(try http_post("http://127.0.0.1:4000/extract-document", doc_body, "application/json", 120.0))
+            let doc_result = TryVal(try http_post("http://127.0.0.1:4000/extract-document", redact(doc_body, "all"), "application/json", 120.0))
             if redact(to_string(doc_result), "hash_only") == redact("()", "hash_only") then {
               let _ = SendTelegramReply(chat_id, "Ошибка: сервис извлечения текста недоступен.")
               return respond("200 ok")
@@ -3076,7 +3076,7 @@ pattern WebhookBody() -> String {
           // Не PDF — используем старый extract-document прокси
           let _ = SendTelegramReply(chat_id, "Файл получен: " + doc_name + ". Извлекаю текст.")
           let doc_body = json_encode({file_id: doc_file_id, file_name: doc_name})
-          let doc_result = TryVal(try http_post("http://127.0.0.1:4000/extract-document", doc_body, "application/json", 120.0))
+          let doc_result = TryVal(try http_post("http://127.0.0.1:4000/extract-document", redact(doc_body, "all"), "application/json", 120.0))
           if redact(to_string(doc_result), "hash_only") == redact("()", "hash_only") then {
             let _ = SendTelegramReply(chat_id, "Ошибка: сервис извлечения текста недоступен.")
             return respond("200 ok")
@@ -3231,7 +3231,7 @@ pattern WebhookBody() -> String {
             if rt_vote == "-" then {
               // force_reply: одна фраза «что не так» → коррекция (№587 A.3)
               let prompt_body = json_encode({chat_id: to_float(rt_chat), text: "Что не так? Одной фразой (или «-» — без комментария)", reply_markup: {force_reply: true, input_field_placeholder: "Что не так?"}})
-              let prompt_res = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", prompt_body, "application/json"))
+              let prompt_res = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(prompt_body, "all"), "application/json"))
               let prompt_mid = to_float(json_get(parse_json(to_string(prompt_res)), "result.message_id", "0"))
               let _ = db_execute("UPDATE reply_ratings SET prompt_message_id = ?1 WHERE id = ?2", [prompt_mid, rt_id])
             }
@@ -3336,7 +3336,7 @@ pattern WebhookBody() -> String {
           let src = substring(target, 0.0, uscore)
           let iid = substring(target, uscore + 1.0, length(target))
           let body = json_encode({item_id: to_float(iid), source: src, decision: decision})
-          let resp = TryVal(try http_post("http://127.0.0.1:4000/review/decide", body, "application/json"))
+          let resp = TryVal(try http_post("http://127.0.0.1:4000/review/decide", redact(body, "all"), "application/json"))
           let _ = AuditLog("review_" + decision, "owner", "review " + target)
           if to_string(resp) == "()" then {
             let _ = SendTelegramReply(cb_chat_id, "Ревью не применено — proxy недоступен.")
@@ -3418,7 +3418,7 @@ pattern WebhookBody() -> String {
           }]]
         }
       })
-      let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
+      let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body, "all"), "application/json"))
       return respond("200 ok")
     }
 
@@ -4304,7 +4304,7 @@ pattern WebhookBody() -> String {
               }]]
             }
           })
-          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", arch_body, "application/json"))
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(arch_body, "all"), "application/json"))
           return respond("200 ok")
         }
         // Check if arg1 is a generic dept name → dept_archive search
@@ -4492,7 +4492,7 @@ pattern WebhookBody() -> String {
         let row2 = json_encode([{text: to_string(get(alts, 0.0)), callback_data: "rq:" + id_s + ":" + to_string(get(alts, 0.0))}, {text: to_string(get(alts, 1.0)), callback_data: "rq:" + id_s + ":" + to_string(get(alts, 1.0))}, {text: to_string(get(alts, 2.0)), callback_data: "rq:" + id_s + ":" + to_string(get(alts, 2.0))}])
         let row3 = json_encode([{text: "другой…", callback_data: "rq:" + id_s + ":other"}, {text: "убрать", callback_data: "rq:" + id_s + ":drop"}])
         let msg = "{\"chat_id\": " + to_string(to_float(chat_id)) + ", \"text\": " + json_encode("Кандидат " + id_s + " (предложено: " + proposed + "):\n" + text_short) + ", \"reply_markup\": {\"inline_keyboard\": [" + row1 + "," + row2 + "," + row3 + "]}}"
-        let resp = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", msg, "application/json"))
+        let resp = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(msg, "all"), "application/json"))
         if to_string(resp) != "()" then { let sent = sent + 1.0 }
       }
       let _ = AuditLog("route_review", "routing", "sent=" + to_string(sent))
@@ -4689,7 +4689,7 @@ pattern WebhookBody() -> String {
       let rest_p = trim(substring(text, 7.0, length(text)))
       let _ = RecordUserMessage(chat_id, "shop", text)
       let _ = SendTelegramReply(chat_id, "Собираю досье по «" + rest_p + "» — WB/Ozon, минута.")
-      let resp_p = TryVal(try http_post("http://127.0.0.1:4000/shop/product", json_encode({query: rest_p, chat_id: chat_id}), "application/json", 45.0))
+      let resp_p = TryVal(try http_post("http://127.0.0.1:4000/shop/product", redact(json_encode({query: rest_p, chat_id: chat_id}), "all"), "application/json", 45.0))
       if to_string(resp_p) == "()" then {
         let _ = SendTelegramReply(chat_id, "ОТКАЗ: shop-плоскость недоступна (llm_proxy не отвечает).")
       } else {
@@ -4708,7 +4708,7 @@ pattern WebhookBody() -> String {
       let rest_w = ""
       if length(text) > 6.0 then { let rest_w = trim(substring(text, 6.0, length(text))) }
       let _ = RecordUserMessage(chat_id, "shop", text)
-      let resp_w = TryVal(try http_post("http://127.0.0.1:4000/shop/watch", json_encode({args: rest_w, chat_id: chat_id}), "application/json", 20.0))
+      let resp_w = TryVal(try http_post("http://127.0.0.1:4000/shop/watch", redact(json_encode({args: rest_w, chat_id: chat_id}), "all"), "application/json", 20.0))
       if to_string(resp_w) == "()" then {
         let _ = SendTelegramReply(chat_id, "ОТКАЗ: shop-плоскость недоступна (llm_proxy не отвечает).")
       } else {
@@ -4739,7 +4739,7 @@ pattern WebhookBody() -> String {
       // #784 ст.4b-1: секрет из URL УБРАН (в mlog-слой не ходит — ценз
       // SECRET_EGRESS); приёмник cron_secret_ok доверяет loopback-без-XFF
       // (№376, внутренний файр)
-      let resp_x = TryVal(try http_post("http://127.0.0.1:4000/forge/export-state", json_encode({chat_id: chat_id}), "application/json"))
+      let resp_x = TryVal(try http_post("http://127.0.0.1:4000/forge/export-state", redact(json_encode({chat_id: chat_id}), "all"), "application/json"))
       if to_string(resp_x) == "()" then {
         let _ = SendTelegramReply(chat_id, "ОТКАЗ: export-плоскость недоступна (llm_proxy не отвечает).")
       } else {

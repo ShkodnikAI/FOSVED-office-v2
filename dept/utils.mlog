@@ -194,7 +194,7 @@ pattern PublishToArchive(doc_id: String, dept: String, title: String, content: S
   // #784 SEC-A ст.4: токен не пересекает mlog-слой — шлюз
   // :4000/tg-api/<method> (python держит TELEGRAM_BOT_TOKEN)
   let body = json_encode({chat_id: to_float(channel_id), text: record})
-  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", body, "application/json"))
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body, "all"), "application/json"))
   let mut msg_id = ""
   if to_string(result) != "()" then {
     let parsed = parse_json(result)
@@ -479,7 +479,12 @@ pattern TavilySearch(query: String, dept: String) -> String {
   if to_string(used) != "()" and length(used) > 0.0 then {
     if to_float(json_get(used[0], "c", "0")) >= budget then { return "(budget)" }
   }
-  let response = TryVal(try http_post("https://api.tavily.com/search", json_encode({api_key: TavilyKey(), query: query, search_depth: "advanced", max_results: 5}), "application/json"))
+  // #784 ст.4b-2: ключ НЕ пересекает mlog-слой — внутренний шлюз
+  // :4000/tavily/search (образец ст.4a /tg-api): python держит
+  // TAVILY_API_KEY, форма фиксирована (query/depth/max_results<=5);
+  // бюджет/кэш/счётчик — здесь, до/после вызова (без изменений).
+  // Сетевой сбой шлюза = тело "()" — прежний контракт TryVal-фолбэка.
+  let response = TryVal(try http_post("http://127.0.0.1:4000/tavily/search", json_encode({query: query, search_depth: "advanced", max_results: 5}), "application/json"))
   if to_string(response) == "()" then { return "()" }
   // 3) реальный вызов состоялся: заряд счётчика + кэш ответа
   // (физическую уборку протухшего кэша делает питоновский слой —

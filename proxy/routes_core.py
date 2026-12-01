@@ -736,6 +736,49 @@ def tg_api(method):
 
 
 # ── FO-013 фаза 1: промежуточный статус с анти-спамом ──
+# ── Наряд #784 SEC-A ст.4b-2: Tavily-ключ НЕ пересекает mlog-слой ────────
+# Было: dept/utils.mlog TavilySearch звал https://api.tavily.com/search с
+# api_key: TavilyKey() в теле — env-тэйнт = PII_EGRESS (ценз 0.40.x);
+# мойки метку сетевых тел не чистят (проба ст.4b-1). Стало: внутренний
+# шлюз /tavily/search — ключ живёт только в python (TAVILY_API_KEY), mlog
+# зовёт loopback :4000. Форма фиксирована (query/depth/max_results<=5);
+# бюджет/кэш/счётчик остаются в mlog. Сетевой сбой шлюза — тело "()"
+# (контракт TryVal-фолбэка TavilySearch сохранён). В прод loopback-only:
+# reverse_proxy путь не форвардит (как /tg-api).
+_TAVILY_QUERY_MAX = 512
+_TAVILY_RESULTS_CAP = 5
+
+
+@app.post("/tavily/search")
+def tavily_search():
+    d = request.get_json(force=True)
+    query = str(d.get("query", ""))[:_TAVILY_QUERY_MAX]
+    depth = "advanced" if d.get("search_depth") == "advanced" else "basic"
+    try:
+        max_results = min(int(d.get("max_results", 5)), _TAVILY_RESULTS_CAP)
+    except (TypeError, ValueError):
+        max_results = 5
+    key = os.environ.get("TAVILY_API_KEY", "")
+    if not query or not key:
+        _log_error(f"[tavily-api] not ready (query_len={len(query)}, key_set={bool(key)})")
+        return Response("()", mimetype="text/plain")
+    try:
+        resp = http_requests.post(
+            "https://api.tavily.com/search",
+            json={"api_key": key, "query": query, "search_depth": depth,
+                  "max_results": max_results},
+            timeout=15,
+        )
+    except Exception as e:
+        _log_error(f"[tavily-api] network error: {e}")
+        return Response("()", mimetype="text/plain")
+    try:
+        return jsonify(resp.json()), 200
+    except ValueError:
+        _log_error(f"[tavily-api] non-json response: {resp.status_code}")
+        return Response("()", mimetype="text/plain")
+
+
 @app.post("/tg-status")
 def tg_status_endpoint():
     """Промежуточный статус в чат («маршрутизирую», «OSP анализирует»).
