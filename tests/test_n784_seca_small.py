@@ -196,6 +196,7 @@ class BaselineTightened(unittest.TestCase):
         cls.text = read(BASELINE)
 
     def _fam(self, name):
+        return baseline_family(name)
         m = re.search(rf"^{name} = (\d+)$", self.text, re.M)
         self.assertIsNotNone(m, f"нет записи {name} в эталоне")
         return int(m.group(1))
@@ -224,7 +225,7 @@ class BaselineTightened(unittest.TestCase):
         ]
         total = self._fam("TOTAL")
         self.assertEqual(total, sum(fams), "TOTAL != сумме семейств в эталоне")
-        self.assertEqual(total, 150, "TOTAL должен быть 150 (ст.2б #784)")
+        self.assertEqual(total, 91, "TOTAL должен быть 91 (ст.3 #784)")
 
     def test_untrusted_egress_tightened(self):
         # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14
@@ -316,6 +317,70 @@ class Stage2bSanitize(unittest.TestCase):
         self.assertTrue(self._contains("dept/utils.mlog",
             '[ckey, redact(to_string(response), "all")]'),
             "Tavily-кэш должен мыть ответ до INSERT")
+
+
+
+
+def baseline_family(name):
+    """Семейство из эталона (общая для классов гвардов, ст.3 #784)."""
+    import re as _re
+    p = os.path.join(REPO_ROOT, "docs/office/BASELINE_app_mlog.txt")
+    for line in open(p, encoding="utf-8"):
+        m = _re.match(rf"^{_re.escape(name)} = (\d+)$", line.strip())
+        if m:
+            return int(m.group(1))
+    raise AssertionError(f"нет {name} в эталоне")
+
+
+
+class Stage3ForgeClosed(unittest.TestCase):
+    """Ст.3 (#784): семья Forge закрыта — секреты не пересекают mlog-слой.
+
+    Мутационная проверка: возвращение KEY="value"-префикса или токена
+    в push-URL возвращает SECRET_LEAK/SECRET_TO_EXEC в ценз.
+    """
+
+    def _contains(self, path, needle):
+        return needle in open(os.path.join(REPO_ROOT, path), encoding="utf-8").read()
+
+    def test_forge_families_zero_in_baseline(self):
+        self.assertEqual(baseline_family("SECRET_LEAK"), 0,
+                         "SECRET_LEAK должен быть 0 — семья Forge закрыта (ст.3)")
+        self.assertEqual(baseline_family("SECRET_TO_EXEC"), 0,
+                         "SECRET_TO_EXEC должен быть 0 — семья Forge закрыта (ст.3)")
+
+    def test_run_in_scratch_env_file_architecture(self):
+        self.assertTrue(self._contains("dept/forge.mlog",
+            'call_python("forge_secrets", "write_env_file"'),
+            "_RunInScratch/ForgePreviewUp должны писать env-файл через python")
+        self.assertFalse(self._contains("dept/forge.mlog",
+            'let env_prefix = env_prefix + " " + env_key'),
+            "KEY=\"value\"-префикс не должен возвращаться в скрипты")
+
+    def test_mirror_askpass_no_token_in_url(self):
+        self.assertTrue(self._contains("dept/forge.mlog",
+            'call_python("forge_secrets", "write_git_askpass"'),
+            "ForgeMirror должен писать askpass через python")
+        self.assertFalse(self._contains("dept/forge.mlog",
+            '"https://x-access-token:" + token'),
+            "токен не должен возвращаться в push-URL")
+
+    def test_forge_repos_dir_source_wash(self):
+        self.assertTrue(self._contains("dept/forge.mlog",
+            "return redact(trim(d), \"all\")"),
+            "ForgeReposDir должен мыть env-путь у источника")
+
+    def test_guardian_deny_rows_preserve_behavior(self):
+        s = open(os.path.join(REPO_ROOT, "guardian_base.json"), encoding="utf-8").read()
+        self.assertIn('"py_forge_secrets_write_env_file"', s)
+        self.assertIn('"py_forge_secrets_write_git_askpass"', s)
+        # обе строки deny — прежнее поведение (get был deny)
+        self.assertIn(
+            '"permission": "py_forge_secrets_write_env_file",\n      "action": "deny"', s)
+
+    def test_bridge_whitelist_new_functions(self):
+        s = open(os.path.join(REPO_ROOT, "proxy/routes_tail.py"), encoding="utf-8").read()
+        self.assertIn('"forge_secrets": {"set", "get", "write_env_file", "write_git_askpass"}', s)
 
 
 

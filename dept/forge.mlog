@@ -374,7 +374,9 @@ pattern ForgeMirror(name: String) -> String {
     return "ОТКАЗ: нет forge_github_token — зеркалирование НЕ выполнено (попадёт в бриф)"
   }
   let push_url = substring(url, 8.0, length(url))
-  let r = ForgeRunScript("GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=\"/office/" + askpass + "\" git -C \"" + bare + "\" push --mirror \"" + push_url + "\" 2>&1 | tail -3; rm -f \"/office/" + askpass + "\" \"/office/" + askpass + ".tok\"")
+  // rm askpass/токена — после пуша с сохранением кода выхода пайплайна
+  // (как до ст.3: exit = код tail; регрессию раунда 1 с EXIT:0 ловит E2E)
+  let r = ForgeRunScript("GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=\"/office/" + askpass + "\" git -C \"" + bare + "\" push --mirror \"" + push_url + "\" 2>&1 | tail -3; code=$?; rm -f \"/office/" + askpass + "\" \"/office/" + askpass + ".tok\"; exit $code")
   if r.exit_code != 0.0 then {
     // НЕ try-глушилка: audit + пометка утреннего брифа
     let _ = AuditLog("forge_mirror_fail", "dev", "repo=" + name + ": " + substring(r.output, 0.0, 200.0))
@@ -1129,7 +1131,11 @@ pattern _RunInScratch(project_slug: String, repo_name: String, command: String, 
   // env -i на rlimit не влияет. Стоит ДО timeout/env -i. При превышении —
   // обычный провал прогона (ExitCode ≠ 0), счётчик 3-х провалов не тронут.
   let mem_kb = _RunMemLimitKB(project_slug)
-  let cmd_body = "cd \"" + scratch + "\" && ulimit -v " + mem_kb + " && timeout " + to_string(inner_n) + " env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=" + _EnvDefault("HOME", "/tmp") + " bash -c '[ -f /office/" + env_file + " ] && . /office/" + env_file + "; exec " + command + "'; rm -f /office/" + env_file
+  // rm env-файла — ВНУТРИ bash -c ДО exec: переменные уже в процессе,
+  // файл можно снести, а код выхода прогона (§2 ТЗ: exec + ___EXIT)
+  // не затирается хвостом (регрессия раунда 1 — поймана E2E forge3:
+  // run-exit-1/run-timeout-124 показывали EXIT:0).
+  let cmd_body = "cd \"" + scratch + "\" && ulimit -v " + mem_kb + " && timeout " + to_string(inner_n) + " env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=" + _EnvDefault("HOME", "/tmp") + " bash -c '[ -f /office/" + env_file + " ] && . /office/" + env_file + "; rm -f /office/" + env_file + "; exec " + command + "'"
   let r = ForgeRunScript(cmd_body)
   let duration = to_string(now() - started)
   let _ = ForgeRunScript("rm -rf \"" + scratch + "\"")
