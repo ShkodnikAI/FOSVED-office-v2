@@ -125,7 +125,10 @@ class TestMemReportRoute:
         os.environ.setdefault("API_SECRET", "test-secret-123")
         import llm_proxy
         client = llm_proxy.app.test_client()
-        r = client.get("/admin-ua/mem-report")
+        # #784 ст.4b-1: 401 — для внешнего входа (XFF); loopback-без-XFF —
+        # доверенный файр (№376)
+        r = client.get("/admin-ua/mem-report",
+                       headers={"X-Forwarded-For": "127.0.0.1"})
         assert r.status_code == 401, "гвард префикса /admin-ua/* не сработал"
 
     def test_route_200_with_token(self, mem_db):

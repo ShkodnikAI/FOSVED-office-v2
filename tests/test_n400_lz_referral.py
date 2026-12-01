@@ -53,13 +53,16 @@ def test_single_referral_trigger():
     # а не сырой текст команды (текст команды в Tavily уводил выдачу в сторону)
     assert LZ_SRC.count("LZGateOSPReferral(topic_query)") == 1, (
         "гейт должен вызываться из HandleLZ ровно один раз (аргумент topic_query, #427)")
-    posts = LZ_SRC.count('http_post("http://127.0.0.1:10001/osp/analyze')
+    # #784 ст.4b-1: отправители зовут внутренний шов /int/osp-analyze
+    # (БЕЗ секрета — он в mlog-слой не ходит вовсе; шов недостижим снаружи)
+    posts = LZ_SRC.count('http_post("http://127.0.0.1:10001/int/osp-analyze')
     # #446 A.2 (2026-10-02): третий легитимный отправитель — LZInflectionDetect
-    # (инфлекшн-алерт, решение владельца: построить через живой /osp/analyze;
-    # раньше ходил на несуществующий :4000/osp/inflection-alert)
+    # (инфлекшн-алерт, решение владельца: построить через живой мост)
     assert posts == 3, (
-        f"POST /osp/analyze в lz.mlog должен быть ровно 3 (гейт + /lz invest + "
+        f"POST /int/osp-analyze в lz.mlog должен быть ровно 3 (гейт + /lz invest + "
         f"inflection-alert #446 A.2), сейчас {posts} — дубли одного запроса недопустимы")
+    assert '10001/osp/analyze' not in LZ_SRC, (
+        "прямые вызовы публичного моста с секретом больше не допустимы (ст.4b-1)")
     assert "INVEST_REFERRAL" in LZ_SRC, (
         "упоминание INVEST_REFERRAL должно остаться только в комментарии истории #400")
 
@@ -83,5 +86,7 @@ def test_gate_pattern_untouched_contract():
     # #556 A.4: решение гейта — через устойчивый LZYes («Yes.», «YES — …»
     # больше не терялись строгим сравнением с "YES")
     assert 'if LZYes(result) then' in gate_seg
-    assert 'redact(env("CRON_SECRET"), "hash_only")' in gate_seg, (
-        "секрет в мосте №318 ходит только односторонним redact-hash")
+    # #784 ст.4b-1: секрет в мосте НЕ ходит вовсе (mlog-слой без секрета;
+    # шов /int/osp-analyze без auth, недостижим снаружи — SEC-1 deny /int/)
+    assert 'CRON_SECRET' not in gate_seg, (
+        "секрет в mlog-слое больше не допустим (ст.4b-1)")

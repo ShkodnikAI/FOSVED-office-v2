@@ -71,28 +71,31 @@ def test_lz_bridge_has_exactly_two_sites():
     # прежний адрес :4000/osp/analyze был 404 на каждый вызов
     # #446 A.2 (2026-10-02): третий легитимный сайт — LZInflectionDetect
     # (инфлекшн-алерт, решение владельца: построить через живой /osp/analyze)
-    assert LZ.count("127.0.0.1:10001/osp/analyze?secret=") == 3, \
-        "мост LZ→OSP: ровно 3 вызывающих сайта на serve :10001 (гейт + HandleLZ + inflection-alert)"
+    # #784 ст.4b-1: отправители зовут внутренний шов /int/osp-analyze
+    # (без секрета — он в mlog-слой не ходит вовсе)
+    assert LZ.count("127.0.0.1:10001/int/osp-analyze") == 3, \
+        "мост LZ→OSP: ровно 3 вызывающих сайта шва /int/ (гейт + HandleLZ + inflection-alert)"
     assert LZ.count("127.0.0.1:4000/osp/analyze") == 0, \
         "мёртвый Flask-адрес должен исчезнуть полностью"
+    assert LZ.count("?secret=") == 0, \
+        "секрет в URL больше не допустим (ценз SECRET_EGRESS, ст.4b-1)"
 
 
 def test_lz_bridge_sends_one_way_hash_not_secret():
-    # в query — redact-hash секрета (public-метка: нет private-egress;
-    # hex — URL-safe: нет '+'/' ', не ломается на декоде 0.21/прокси)
-    # #446 A.2: третий сайт (inflection-alert) — тот же контракт
-    assert LZ.count('?secret=" + redact(env("CRON_SECRET"), "hash_only")') == 3, \
-        "все сайты обязаны слать redact-hash, не сам секрет"
-    for tail in LZ.split("127.0.0.1:10001/osp/analyze?secret=")[1:]:
+    # #784 ст.4b-1: секрет НЕ ходит через mlog-слой вовсе (hash-only тоже не
+    # чистит сетевые каналы — probe_ua2 и живой ценз ревизии 1); отправители
+    # не несут секрета, шов /int/ без auth и недостижим снаружи
+    assert LZ.count('env("CRON_SECRET")') == 0, \
+        "env-секрет в мосте LZ→OSP больше не допустим (ст.4b-1)"
+    for tail in LZ.split("127.0.0.1:10001/int/osp-analyze")[1:]:
         chunk = tail[:600]
         assert '"application/json", 5.0))' in chunk, \
             "короткий таймаут 5.0 обязателен (fire-and-forget, UX интерактива)"
 
 
 def test_lz_bridge_body_carries_no_secret():
-    # секрет в query (аргумент 0), НЕ в теле: env-значение в data-аргументе
-    # http_post даёт taint private → Category-A private-egress (аудит №312)
-    for tail in LZ.split("127.0.0.1:10001/osp/analyze?secret=")[1:]:
+    # #784 ст.4b-1: тело вызова не несёт секрета вовсе (в mlog-слой не ходит)
+    for tail in LZ.split("127.0.0.1:10001/int/osp-analyze")[1:]:
         chunk = tail[:400]
-        assert "secret:" not in chunk.split("json_encode")[1].split("}")[0], \
+        assert "secret" not in chunk.split("json_encode")[1].split("}")[0], \
             "тело вызова не должно нести секрет (private-egress аудит)"

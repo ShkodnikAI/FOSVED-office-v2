@@ -145,7 +145,10 @@ class TestRegression:
         assert "Регрессия" in sent[0]
 
     def test_auth_required(self, client):
-        r = client.post("/scheduler/golden-evals?secret=wrong", json={})
+        # #784 ст.4b-1: loopback-без-XFF — доверенный файр (№376); 403 —
+        # для внешнего входа через reverse_proxy (XFF = адрес клиента)
+        r = client.post("/scheduler/golden-evals?secret=wrong", json={},
+                        headers={"X-Forwarded-For": "203.0.113.7"})
         assert r.status_code == 403
 
     def test_dept_metrics_recorded(self, client, monkeypatch):

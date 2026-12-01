@@ -62,7 +62,9 @@ class TestAuthMiddleware:
         assert r.status_code != 401
 
     def test_admin_ua_without_token_returns_401(self, client):
-        r = client.get('/admin-ua/scan')
+        # #784 ст.4b-1: без токена 401 — для проксированного вызова (XFF);
+        # loopback-без-XFF — доверенный файр (№376), см. test_n550
+        r = client.get('/admin-ua/scan', headers={"X-Forwarded-For": "127.0.0.1"})
         assert r.status_code == 401
 
     def test_memory_localhost_bypass(self, client):
