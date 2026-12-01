@@ -86,7 +86,9 @@ def test_collect_news_slot_pattern():
     body = SCHEDULER_MLOG[SCHEDULER_MLOG.index("pattern CollectNewsSlot"):]
     body = body[: body.index("\npattern ")]
     assert "http://127.0.0.1:4000/cron/collect-news" in body
-    assert 'env("CRON_SECRET")' in body, "секрет — как в NightTickSlot"
+    # #784 ст.4b-2: секрет из mlog-URL убран (PII_EGRESS); приёмник
+    # cron_secret_ok доверяет loopback-без-XFF (№376, ст.4b-1)
+    assert 'env("CRON_SECRET")' not in body, "секрет в mlog-URL = регресс ценза ст.4b-2"
     assert "http_get" in body
     assert "AuditLog" in body
 

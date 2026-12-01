@@ -588,7 +588,7 @@ def _b2_harness(port):
     # Connection-refused не годится: http_get к мёртвому порту падает
     # мгновенно, тик успевает закончиться и закрыть попытку.
     tick_text = tick_text.replace(
-        'let r_backup = redact(to_string(TryVal(try http_get(base + "backup" + qs, 300.0))), "all")',
+        'let r_backup = redact(to_string(TryVal(try http_get(base + "backup", 300.0))), "all")',
         'let r_backup = "hang-n728"\n    sleep(300.0)')
     assert "hang-n728" in tick_text, "подмена фазы backup не удалась"
 

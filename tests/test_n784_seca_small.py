@@ -225,14 +225,32 @@ class BaselineTightened(unittest.TestCase):
         ]
         total = self._fam("TOTAL")
         self.assertEqual(total, sum(fams), "TOTAL != сумме семейств в эталоне")
-        # ст.4b-1 (#784): 62 -> 53 — CRON_SECRET/INTERNAL_API_TOKEN больше
-        # не текут через mlog-слой вовсе (швы /int/ + loopback-trust №376):
-        # SECRET_EGRESS 9->0. Предыдущее: ст.4a 91 -> 62 (шлюз :4000/tg-api).
-        self.assertEqual(total, 53, "TOTAL должен быть 53 (ст.4b-1 #784)")
+        # ст.4b-2 (#784): 53 -> 16 — секреты/токены сняты с loopback-URL,
+        # POST-тела моются redact-all на листьях, Tavily — шлюз
+        # :4000/tavily/search; PII 38->5 (артефактный класс call_python,
+        # тикет #801), SINK 6->5, UNTRUSTED 9->6. Предыдущее: ст.4b-1
+        # 62 -> 53 (швы /int/ + loopback-trust, SECRET_EGRESS 9->0).
+        self.assertEqual(total, 16, "TOTAL должен быть 16 (ст.4b-2 #784)")
 
     def test_untrusted_egress_tightened(self):
-        # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14
-        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 9)
+        # ст.2а (#784): общие стоки вымыты — UNTRUSTED_EGRESS 30 -> 14;
+        # ст.4b-2: 9 -> 6 — download/extract-тела WebhookBody моются
+        # redact-all (значение живо, приёмники loopback)
+        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 6)
+
+    def test_pii_egress_artifact_class(self):
+        # ст.4b-2 (#784): PII 38 -> 5 — весь функциональный сток вымыт;
+        # остаток = артефактный класс call_python-моста (тикет #801):
+        # SetSecret, GetSecret, ForgeMirror, ForgePreviewUp, _RunInScratch —
+        # секрет легитимно пересекает loopback-мост к python-шифровальщику,
+        # мойки метку секретных значений не чистят. Рост числа = регресс
+        # (новый непомытый сток), <5 = проверить снятие артефактов #801.
+        self.assertEqual(self._fam("PII_EGRESS"), 5)
+
+    def test_sink_clearance(self):
+        # ст.4b-2: SINK 6 -> 5 (ws-путь вымыт); остаток — интерпроц-долг
+        # db_execute (InitDB/NightSlot-класс, мост №391), ст.4b-3
+        self.assertEqual(self._fam("SINK_CLEARANCE"), 5)
 
 
 class SharedSinkSanitize(unittest.TestCase):

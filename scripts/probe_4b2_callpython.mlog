@@ -1,0 +1,46 @@
+// Проба #784 ст.4b-2: call_python-мост с секретом НЕ моется (пробел чекера)
+//
+// Вопрос наверх: call_python классифицирован как сетевой сток (http_post
+// arg1), но это loopback-мост mlog→python ВНУТРИ одного бокса. Секрет
+// ЛЕГИТИМНО пересекает мост к python-шифровальщику (secrets_store,
+// FORGE_MASTER_KEY — python-сторона). Ни одна мойка не чистит метку:
+//   - redact(json, "all") — перемаркировка конфиденциальности, значение
+//     живо; для обычного текста проходит (проба AdminReplySlot ст.4b-2),
+//     для env/секретного значения — НЕТ (находка остаётся);
+//   - redact(x, "hash_only") — заменяет значение хэшем: мост получает
+//     бесполезный хэш — ломает функцию.
+//
+// Артефакты ценза (PII_EGRESS_NETWORK, 5 находок, отчёт #784 ст.4b-2):
+// SetSecret, GetSecret, ForgeMirror, _RunInScratch, ForgePreviewUp —
+// все через call_python("forge_secrets", ...).
+//
+// Запуск: DATABASE_URL=sqlite::memory: ./bin/mlog check scripts/probe_4b2_callpython.mlog --root scripts/probe_4b2_callpython.mlog
+// ОТРИЦАТЕЛЬНЫЙ РЕЗУЛЬТАТ (24.11.26): standalone-репро НЕ флагуется
+// ("OK: no issues") ни с env_or, ни с kv_get, ни с query()-источником —
+// маркировка требует полного контекста корня (app.mlog: middleware,
+// redact_mode, интерпроц-метки). Авторитетное свидетельство пробела —
+// ценз корня: ForgeMirror (dept/forge.mlog, write_git_askpass,
+// redact-all ВЫМЫТ, находка остаётся) + 4 родственных артефакта.
+// Проба оставлена как документация границ репро.
+
+pattern TryVal(x: String) -> String {
+  return x.value
+}
+
+pattern ProbeSecret() -> String {
+  // источник тэйнта 'private, trusted' — как в артефактах (kv-чтение)
+  let rows = TryVal(try query("SELECT plaintext FROM secrets_store WHERE key = ?1", ["probe"]))
+  return to_string(json_get(rows[0], "plaintext", "probe-secret-123"))
+}
+
+// Вариант A: raw (флагуется — ожидаемо)
+pattern ProbeRaw() -> String {
+  let s = ProbeSecret()
+  return to_string(TryVal(try call_python("forge_secrets", "probe", json_encode([s]))))
+}
+
+// Вариант B: вымытый redact-all (флагуется ТАКЖЕ — вот пробел)
+pattern ProbeWashed() -> String {
+  let s = ProbeSecret()
+  return to_string(TryVal(try call_python("forge_secrets", "probe", redact(json_encode([s]), "all"))))
+}
