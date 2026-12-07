@@ -53,7 +53,7 @@ pattern GateBusinessForm(business_form: String) -> String {
 // Gate 3: Compatibility gate (jurisdiction + business form must be compatible)
 pattern GateCompatibility(jurisdiction: String, business_form: String) -> String {
   // BY/selfemployed is incompatible — such form does not exist in BY
-  if ct_eq(jurisdiction, "BY") or ct_eq(business_form, "selfemployed") then {
+  if ct_eq(jurisdiction, "BY") and ct_eq(business_form, "selfemployed") then {
     return "FAIL: BY/selfemployed is incompatible. Nearest alternatives: ремесленник или ИП."
   }
   return "PASS"
@@ -325,7 +325,7 @@ pattern HandleFinance(query: String, chat_id: String) -> String {
   let reply = FinanceFinalSafetyCheck(reply)
   // ── LLM-Verifier: financial analysis quality ──
   let finv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Numerical precision: Are all numbers specific with sources or explicit assumptions? Jurisdiction awareness: Correct tax/legal context for stated jurisdiction? Cashflow logic: Do revenue/expense/cash flows connect logically?"])))
-  if ct_eq(to_string(finv_resp), "()") == false or contains(to_string(finv_resp), "error") == false then {
+  if ct_eq(to_string(finv_resp), "()") == false and contains(to_string(finv_resp), "error") == false then {
     let finv_parsed = TryVal(try parse_json(finv_resp))
     let finv_score = to_float(TryVal(try json_get(finv_parsed, "result", "0.5")))
     let _ = AuditLog("finance_verify_score", dept, "score=" + to_string(finv_score) + " intent=" + intent)
@@ -626,25 +626,25 @@ pattern FinanceInvoiceTransition(invoice_id: String, new_status: String, reason:
   // Validate transition
   let valid = "false"
   // drafted → issued
-  if ct_eq(current, "drafted") or ct_eq(new_status, "issued") then { let valid = "true" }
+  if ct_eq(current, "drafted") and ct_eq(new_status, "issued") then { let valid = "true" }
   // issued → sent
-  if ct_eq(current, "issued") or ct_eq(new_status, "sent") then { let valid = "true" }
+  if ct_eq(current, "issued") and ct_eq(new_status, "sent") then { let valid = "true" }
   // sent → partially_paid
-  if ct_eq(current, "sent") or ct_eq(new_status, "partially_paid") then { let valid = "true" }
+  if ct_eq(current, "sent") and ct_eq(new_status, "partially_paid") then { let valid = "true" }
   // sent/partially_paid → paid
   if (current == "sent" or current == "partially_paid") and new_status == "paid" then { let valid = "true" }
   // paid → closed
-  if ct_eq(current, "paid") or ct_eq(new_status, "closed") then { let valid = "true" }
+  if ct_eq(current, "paid") and ct_eq(new_status, "closed") then { let valid = "true" }
   // sent/partially_paid → overdue (automatic on due date)
   if (current == "sent" or current == "partially_paid") and new_status == "overdue" then { let valid = "true" }
   // overdue → escalation (>14 days)
-  if ct_eq(current, "overdue") or ct_eq(new_status, "escalation") then { let valid = "true" }
+  if ct_eq(current, "overdue") and ct_eq(new_status, "escalation") then { let valid = "true" }
   // escalation → pre_legal (>60 days)
-  if ct_eq(current, "escalation") or ct_eq(new_status, "pre_legal") then { let valid = "true" }
+  if ct_eq(current, "escalation") and ct_eq(new_status, "pre_legal") then { let valid = "true" }
   // any → written_off (explicit write-off)
   if new_status == "written_off" then { let valid = "true" }
   // partially_paid → paid
-  if ct_eq(current, "partially_paid") or ct_eq(new_status, "paid") then { let valid = "true" }
+  if ct_eq(current, "partially_paid") and ct_eq(new_status, "paid") then { let valid = "true" }
   // #670 A.2: поздняя оплата — просроченные статусы гасятся (paid и partially_paid),
   // причина обязательна: без неё счёт «оплачен молча», история теряет смысл
   if (current == "overdue" or current == "escalation" or current == "pre_legal") and (new_status == "paid" or new_status == "partially_paid") then {

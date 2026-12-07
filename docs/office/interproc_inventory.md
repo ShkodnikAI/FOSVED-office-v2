@@ -9,6 +9,10 @@
 > POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
 > регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
 > POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
+> регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
+> POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
+> регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
+> POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
 > пересчёт 2026-11-19 (n728 B.2: +5 — NightTickAttempt*; n712-A.3: +1 — MemRecycleSlot, новый сток http_post), предыдущий 2026-11-14 (main `3489029` + наряд #720: +2 паттерна —
 > `AdminDeptSlotActive7d`, `N720KkFixture`; источники/стоки/потоки не изменились).
 > Гвард пересчёта: tests/test_n717_sec1.py C-серия — любое изменение паттернов
@@ -273,13 +277,13 @@
 | `LZDeepScan` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZEconomicsScan` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZEventsScan` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
-| `LZGateOSPReferral` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
+| `LZGateOSPReferral` | `HandleLZ` (dept/lz.mlog:220) | http_post | да |
 | `LZGeopoliticsScan` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZGithubUpdates` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZLeakedRoadmap` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZOrderOfBattle` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZPoliticsScan` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
-| `LZTavilySearch` | `HandleLZ` (dept/lz.mlog:220) | http_post | да |
+| `LZTavilySearch` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `LZTelegramSearch` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `TeamSecondPass` | `HandleLZ` (dept/lz.mlog:220) | http_post | **нет** |
 | `HandleMiniAppAction` | `HandleMiniAppAction` (dept/miniapp.mlog:324) | send_message | **нет** |
@@ -338,10 +342,10 @@
 | `WebhookBody` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | да |
 | `SendTelegramReply` |  dogfood_staging.mlog:454  | http_post | **нет** |
 | `SendTelegramReply` |  dogfood_staging.mlog:454  | http_post | да |
-| `TavilyKey` | `YanaNewsFreshnessBlock` (dept/yana.mlog:212) | http_post | **нет** |
+| `TavilyKey` | `YanaNewsFreshnessBlock` (dept/yana.mlog:212) | http_post | да |
 | `ForgeReposDir` |  dept/forge.mlog:18  | write_file | **нет** |
 | `_EnvDefault` |  dept/forge.mlog:975  | write_file | **нет** |
-| `_MaskSecrets` |  dept/forge.mlog:1048  | write_file | **нет** |
+| `_MaskSecrets` |  dept/forge.mlog:1048  | write_file | да |
 | `_RunInScratch` | `_RunInScratch` (dept/forge.mlog:1082) | write_file | **нет** |
 | `_RunMemLimitKB` |  dept/forge.mlog:985  | write_file | **нет** |
 

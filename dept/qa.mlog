@@ -171,7 +171,7 @@ pattern EnforceRule5_SecurityScanRequired(projectFeatures: String, hasSecuritySc
   if contains(lower(projectFeatures), "payment")  or  contains(lower(projectFeatures), "оплат")  or  contains(lower(projectFeatures), "платёж") then { let needsSecurity = true }
   if contains(lower(projectFeatures), "personal data")  or  contains(lower(projectFeatures), "персональн")  or  contains(lower(projectFeatures), "pii") then { let needsSecurity = true }
 
-  if needsSecurity  and  hasSecurityScan != "true" then {
+  if needsSecurity  and ct_eq(hasSecurityScan, "true") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 5: security scan skipped for project with sensitive features")
     return "ОТКАЗ: Проект содержит чувствительные функции (auth/payment/PII/user input) — security scan обязателен. Запустите: dependency_audit + owasp_scan + secrets_scan минимум."
   }
@@ -202,8 +202,8 @@ pattern EnforceRule6_AIEvalsRequired(isAISystem: String, evalCasesRun: String, e
 
 // Rule 7: No accessibility skip — every production release passes WCAG AA
 pattern EnforceRule7_AccessibilityRequired(isProductionRelease: String, wcagResult: String) -> String {
-  if ct_eq(wcagResult, "AA") == false or ct_eq(wcagResult, "AAA") == false then {
-  if ct_eq(wcagResult, "AA") == false or ct_eq(wcagResult, "AAA") == false then {
+  if ct_eq(isProductionRelease, "true") == false then { return "PASS" }
+  if ct_eq(wcagResult, "AA") == false and ct_eq(wcagResult, "AAA") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 7: production release without WCAG AA — got: " + wcagResult)
     return "ОТКАЗ: Production релиз без WCAG AA недопустим. Каждый production релиз обязан проходить WCAG AA минимум. Текущий результат: " + wcagResult + ". Исправьте accessibility находки."
   }
@@ -226,7 +226,7 @@ pattern EnforceRule9_CriticalDefectIncident(severity: String, hasIncident: Strin
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 9: critical defect without incident record")
     return "ОТКАЗ: Critical дефект обязан иметь incident record в архиве. Создайте incident перед дальнейшей работой."
   }
-  if hasRCA != "true" then {
+  if ct_eq(hasRCA, "true") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 9: critical defect without root cause analysis")
     return "ОТКАЗ: Critical дефект обязан иметь root cause analysis. RCA обязателен для каждого critical дефекта — без него дефект не может быть закрыт."
   }
@@ -258,15 +258,15 @@ pattern QaEnforceHardRules(query: String, environment: String, project: String, 
 
   // Rule 8: no production testing
   let r8 = EnforceRule8_NoProdTesting(environment)
-  if r8 != "PASS" then { return r8 }
+  if ct_eq(r8, "PASS") == false then { return r8 }
 
   // Rule 5: security scan for sensitive features
   let r5 = EnforceRule5_SecurityScanRequired(projectFeatures, "true")
-  if r5 != "PASS" then { return r5 }
+  if ct_eq(r5, "PASS") == false then { return r5 }
 
   // Rule 11: no flaky tests in CI
   let r11 = EnforceRule11_NoFlakyTestsInCI("default", "0")
-  if r11 != "PASS" then { return r11 }
+  if ct_eq(r11, "PASS") == false then { return r11 }
 
   return "PASS"
 }
@@ -468,14 +468,14 @@ pattern TransitionDefect(defectId: String, newState: String, regressionTestAdded
   if currentStatus == QA_DF_ACKNOWLEDGED()  and  newState == QA_DF_WONTFIX() then { let validTransition = "true" }
   if currentStatus == QA_DF_ACKNOWLEDGED()  and  newState == QA_DF_DUPLICATE() then { let validTransition = "true" }
 
-  if validTransition != "true" then {
+  if ct_eq(validTransition, "true") == false then {
     return "ОШИБКА: Недопустимый переход " + currentStatus + " → " + newState + " для дефекта #" + defectId
   }
 
   // Rule 3: No closure without regression test
   if newState == QA_DF_VERIFIED() then {
     let r3 = EnforceRule3_RegressionOnClosure(defectId, regressionTestAdded)
-    if r3 != "PASS" then { return r3 }
+    if ct_eq(r3, "PASS") == false then { return r3 }
   }
 
   // Rule 9: Critical defect needs incident + RCA before closure
@@ -532,7 +532,7 @@ pattern LoadSkillTier2(testType: String) -> String {
   }
   let mut result = ""
   each nm in split(names, ",") {
-    if trim(to_string(nm)) != "" then {
+    if ct_eq(trim(to_string(nm)), "") == false then {
       result = SkillsAppend(result, trim(to_string(nm)), SkillsLevelByDepth(1), 24000.0, "qa")
     }
   }
@@ -590,7 +590,7 @@ pattern TestStrategyDesign(project: String, testType: String, query: String, cha
     "7. Риски и митигации"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -618,7 +618,7 @@ pattern FailureModesMapping(component: String, query: String, chat_id: String) -
     "6. Необнаруживаемые modes → рекомендации по redesign"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -643,7 +643,7 @@ pattern DefectDiscipline(project: String, query: String, chat_id: String) -> Str
     "ВЫВОД: действие с дефектом + обоснование + следующие шаги"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -675,7 +675,7 @@ pattern RegressionTestDiscipline(project: String, defectId: String, chat_id: Str
     "5. Добавление в CI pipeline (автоматизация)"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -703,7 +703,7 @@ pattern SecurityTestingProtocol(project: String, features: String, query: String
 
   // Rule 5: enforce security scan for sensitive features
   let r5 = EnforceRule5_SecurityScanRequired(features, "true")
-  if r5 != "PASS" then { return r5 }
+  if ct_eq(r5, "PASS") == false then { return r5 }
 
   let prompt = "Ты QA-параноик. Проводишь security тестирование.\n\n" +
     "ЖЁСТКИЕ ПРАВИЛА:\n" +
@@ -718,7 +718,7 @@ pattern SecurityTestingProtocol(project: String, features: String, query: String
     "ВЫВОД: security scan план, найденные уязвимости, рекомендации по исправлению, приоритизация"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -747,7 +747,7 @@ pattern AIEvalsFramework(project: String, query: String, chat_id: String) -> Str
     "ВЫВОД: eval plan, test cases, metric definitions, thresholds, execution instructions"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -771,7 +771,7 @@ pattern PerformanceTesting(component: String, query: String, chat_id: String) ->
     "ВЫВОД: performance test plan, load scenarios, metrics to capture, SLIs/SLOs/SLAs"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -795,7 +795,7 @@ pattern ChaosEngineering(system: String, query: String, chat_id: String) -> Stri
     "ВЫВОД: chaos experiment plan, failure injections, expected system behavior, rollback procedures, observability requirements"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -903,7 +903,7 @@ pattern CmdQATest(query: String, chat_id: String) -> String {
 
   // Rule 8: No production testing
   let r8 = EnforceRule8_NoProdTesting(environment)
-  if r8 != "PASS" then { return r8 }
+  if ct_eq(r8, "PASS") == false then { return r8 }
 
   let project = "project"
   let runId = CreateTestRun(project, testType, environment, "manual", chat_id)
@@ -919,7 +919,7 @@ pattern CmdQATest(query: String, chat_id: String) -> String {
     "ВЫВОД: результаты тестирования, найденные дефекты, coverage отчёт, вердикт"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
 
   let _ = AuditLog("cmd_qa_test", QA_DEPT(), "Test run #" + runId + " for " + testType)
   let reply = QA_DISCLAIMER_TOP() + "\n\nTest Run #" + runId + " (" + testType + " / " + environment + ")\n\n" + result + "\n\n" + QA_DISCLAIMER_BOTTOM()
@@ -969,7 +969,7 @@ pattern CmdQADefect(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }
@@ -1026,7 +1026,7 @@ pattern CmdQAEval(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }
@@ -1057,7 +1057,7 @@ pattern CmdQASecurityAudit(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }
@@ -1091,7 +1091,7 @@ pattern CmdQACoverage(query: String, chat_id: String) -> String {
     "ВЫВОД: coverage отчёт с gap analysis, рекомендации по достижению целей"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
 
   let _ = AuditLog("cmd_qa_coverage", QA_DEPT(), "Coverage report for " + project)
   let reply = QA_DISCLAIMER_TOP() + "\n\n" + result + "\n\n" + QA_DISCLAIMER_BOTTOM()
@@ -1102,7 +1102,7 @@ pattern CmdQACoverage(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }
@@ -1173,7 +1173,7 @@ pattern CmdQAMonitor(query: String, chat_id: String) -> String {
     "ВЫВОД: monitoring dashboard, alerts, trend analysis, action items"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
 
   let _ = AuditLog("cmd_qa_monitor", QA_DEPT(), "Production monitor for " + project)
   // #679 A.4: блок времени устранения дефектов — детерминированная метрика по
@@ -1186,7 +1186,7 @@ pattern CmdQAMonitor(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }
@@ -1211,16 +1211,16 @@ pattern CmdQARunDone(query: String, chat_id: String) -> String {
   let mut covS = ""
   each t in toks {
     let tk = trim(to_string(t))
-    if tk != "" and tk != "/qa-run-done" then {
+    if ct_eq(tk, "") == false and ct_eq(tk, "/qa-run-done") == false then {
       if starts_with(tk, "passed=") then { let passedS = substring(tk, 7.0, length(tk)) }
       if starts_with(tk, "failed=") then { let failedS = substring(tk, 7.0, length(tk)) }
       if starts_with(tk, "coverage=") then { let covS = substring(tk, 9.0, length(tk)) }
-      if starts_with(tk, "passed=") == false and starts_with(tk, "failed=") == false and starts_with(tk, "coverage=") == false and id == "" then { let id = tk }
+      if starts_with(tk, "passed=") == false and starts_with(tk, "failed=") == false and starts_with(tk, "coverage=") == false and ct_eq(id, "") then { let id = tk }
     }
   }
 
-  if id == "" then { return "ОШИБКА: укажите id прогона — /qa-run-done <id> passed=<N> failed=<M> coverage=<X>" }
-  if passedS == "" or failedS == "" or covS == "" then { return "ОШИБКА: укажите passed=<N>, failed=<M> и coverage=<X> — /qa-run-done <id> passed=<N> failed=<M> coverage=<X>" }
+  if ct_eq(id, "") then { return "ОШИБКА: укажите id прогона — /qa-run-done <id> passed=<N> failed=<M> coverage=<X>" }
+  if ct_eq(passedS, "") or ct_eq(failedS, "") or ct_eq(covS, "") then { return "ОШИБКА: укажите passed=<N>, failed=<M> и coverage=<X> — /qa-run-done <id> passed=<N> failed=<M> coverage=<X>" }
 
   let passedN = to_float_or(passedS, -1.0)
   let failedN = to_float_or(failedS, -1.0)
@@ -1252,7 +1252,7 @@ pattern CmdQARunDone(query: String, chat_id: String) -> String {
   }
   if covN < covGoal then {
     let verdict = "fail"
-    if reason != "" then { let reason = reason + "; " }
+    if ct_eq(reason, "") == false then { let reason = reason + "; " }
     let reason = reason + "coverage=" + covS + " ниже цели " + to_string(covGoal)
   }
   let totalN = to_string(passedN + failedN)
@@ -1263,7 +1263,7 @@ pattern CmdQARunDone(query: String, chat_id: String) -> String {
   )
 
   let _ = AuditLog("qa_run_done", QA_DEPT(), "Test run #" + id + " completed: verdict=" + verdict + " passed=" + passedS + " failed=" + failedS + " coverage=" + covS)
-  if verdict == "pass" then {
+  if ct_eq(verdict, "pass") then {
     return "Test Run #" + id + " (" + project + " / " + testType + ") завершён.\nВердикт: pass\nТесты: total " + totalN + ", passed " + passedS + ", failed " + failedS + "\nCoverage: " + covS + "% (цель ≥" + to_string(covGoal) + "%) — цель выполнена.\nПроверка перед релизом: /qa-release " + project + " <environment>"
   }
   return "Test Run #" + id + " (" + project + " / " + testType + ") завершён.\nВердикт: fail\nПричина: " + reason + "\nТесты: total " + totalN + ", passed " + passedS + ", failed " + failedS + "\nCoverage: " + covS + "% (цель ≥" + to_string(covGoal) + "%)"
@@ -1283,10 +1283,10 @@ pattern CmdQARelease(query: String, chat_id: String) -> String {
 
   let mut project = "project"
   let mut environment = QA_ENV_STAGING()
-  if rest != "" then {
+  if ct_eq(rest, "") == false then {
     let parts = split(rest, " ")
     let p1 = trim(to_string(get(parts, 0.0)))
-    if p1 != "" then { let project = p1 }
+    if ct_eq(p1, "") == false then { let project = p1 }
     if length(parts) >= 2.0 then {
       let p2 = trim(to_string(get(parts, 1.0)))
       if starts_with(p2, "prod") then { let environment = QA_ENV_PRODUCTION() }
@@ -1300,7 +1300,7 @@ pattern CmdQARelease(query: String, chat_id: String) -> String {
   if contains(q, "payment") or contains(q, "оплат") then { let projectFeatures = projectFeatures + "payment," }
   if contains(q, "pii") or contains(q, "персональн") then { let projectFeatures = projectFeatures + "pii," }
   if contains(q, "user input") or contains(q, "ввод пользовател") then { let projectFeatures = projectFeatures + "user_input," }
-  if projectFeatures == "" then { let projectFeatures = "none" }
+  if ct_eq(projectFeatures, "") then { let projectFeatures = "none" }
 
   return ReleaseGate(project, environment, isAISystem, projectFeatures, chat_id)
 }
@@ -1335,7 +1335,7 @@ pattern QAMttrBlock() -> String {
   }
   if nHigh > 0.0 then {
     let highMed = QAMedianHours(highRows)
-    if first == "no" then { out = out + "; " }
+    if ct_eq(first, "no") then { out = out + "; " }
     out = out + "high медиана " + to_string(highMed) + "ч (n=" + to_string(nHigh) + ")"
   }
   out = out + "\nMTTD: не считается — нет момента внесения дефекта"
@@ -1388,10 +1388,10 @@ pattern AccessibilityGate(project: String, isProductionRelease: String, chat_id:
     "ВЫВОД: accessibility чеклист результат, найденные нарушения, WCAG уровень (A/AA/AAA)"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
 
   // Rule 7: Production release must pass WCAG AA
-  if isProductionRelease == "true" then {
+  if ct_eq(isProductionRelease, "true") then {
     if contains(lower(result), "aa") == false  and  contains(lower(result), "aaa") == false then {
       let _ = AuditLog("accessibility_gate_blocked", QA_DEPT(), "Production release blocked — WCAG AA not met")
       return "ОТКАЗ: Production релиз заблокирован — WCAG AA не пройден. (Rule 7)\n\n" + result
@@ -1425,7 +1425,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
     if ct_eq(trVerdict, "passed") or ct_eq(trVerdict, "pass") then { let criticalPassed = "true" }
   }
   let r1 = EnforceRule1_NoReleaseWithoutPassedSuite(project, criticalPassed, environment)
-  if r1 != "PASS" then {
+  if ct_eq(r1, "PASS") == false then {
     let gateResults = gateResults + "❌ Rule 1 (Critical suite): " + r1 + "\n"
     let blocked = true
   } else {
@@ -1441,7 +1441,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
   )
   if length(secAudit) > 0 then { let hasSecurityScan = "true" }
   let r5 = EnforceRule5_SecurityScanRequired(projectFeatures, hasSecurityScan)
-  if r5 != "PASS" then {
+  if ct_eq(r5, "PASS") == false then {
     let gateResults = gateResults + "❌ Rule 5 (Security scan): " + r5 + "\n"
     let blocked = true
   } else {
@@ -1449,7 +1449,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
   }
 
   // Rule 6: AI evals for AI systems
-  if isAISystem == "true" then {
+  if ct_eq(isAISystem, "true") then {
     // #634 A2a: query() → List; проверка непустоты напрямую на List
     let aiEval = query(
       "SELECT verdict, total_cases, overall_pass_rate FROM ai_eval_runs WHERE project = ? AND status = 'completed' ORDER BY completed_at DESC LIMIT 1",
@@ -1458,7 +1458,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
     let hasEvals = "false"
     if length(aiEval) > 0 then { let hasEvals = "true" }
     let r6 = EnforceRule6_AIEvalsRequired(isAISystem, hasEvals, "0")
-    if r6 != "PASS" then {
+    if ct_eq(r6, "PASS") == false then {
       let gateResults = gateResults + "❌ Rule 6 (AI evals): " + r6 + "\n"
       let blocked = true
     } else {
@@ -1469,7 +1469,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
   // Rule 7: WCAG AA for production
   if environment == QA_ENV_PRODUCTION() then {
     let r7 = EnforceRule7_AccessibilityRequired("true", "AA")
-    if r7 != "PASS" then {
+    if ct_eq(r7, "PASS") == false then {
       let gateResults = gateResults + "❌ Rule 7 (Accessibility): " + r7 + "\n"
       let blocked = true
     } else {
@@ -1479,7 +1479,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
 
   // Rule 8: No production testing
   let r8 = EnforceRule8_NoProdTesting(environment)
-  if r8 != "PASS" then {
+  if ct_eq(r8, "PASS") == false then {
     let gateResults = gateResults + "❌ Rule 8 (No prod testing): " + r8 + "\n"
     let blocked = true
   } else {
@@ -1570,7 +1570,7 @@ pattern QaQuarterlyMethodologyReview(chat_id: String) -> String {
     "ВЫВОД: systematic weaknesses, trend analysis, methodology improvements, updated targets"
 
   let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
 
   let _ = AuditLog("quarterly_review_completed", QA_DEPT(), "Quarterly methodology review completed")
   return result
@@ -1671,7 +1671,7 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
 
   // Step 1: Test strategy (Tier 1 — mandatory first step)
   let mut strategy = ""
-  if intent == "intent:strategy"  or  intent == "intent:general"  or  intent == "intent:failure-modes" then {
+  if ct_eq(intent, "intent:strategy") or ct_eq(intent, "intent:general") or ct_eq(intent, "intent:failure-modes") then {
     let strategy = TestStrategyDesign("project", testType, query, chat_id)
     // Rule 2: Strategy must have failure modes
     let r2 = EnforceRule2_FailureModesRequired(strategy, "from_strategy")
@@ -1683,62 +1683,62 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
   // Step 2: Route by intent
   let mut result = ""
 
-  if intent == "intent:strategy" then {
+  if ct_eq(intent, "intent:strategy") then {
     let result = strategy
   }
 
-  if intent == "intent:failure-modes" then {
+  if ct_eq(intent, "intent:failure-modes") then {
     let fm = FailureModesMapping("project", query, chat_id)
     let result = fm
   }
 
-  if intent == "intent:defect" then {
+  if ct_eq(intent, "intent:defect") then {
     let dd = DefectDiscipline("project", query, chat_id)
     let result = dd
   }
 
-  if intent == "intent:regression" then {
+  if ct_eq(intent, "intent:regression") then {
     let rd = RegressionTestDiscipline("project", "latest", chat_id)
     let result = rd
   }
 
-  if intent == "intent:ai-eval" then {
+  if ct_eq(intent, "intent:ai-eval") then {
     // Rule 6: AI system requires evals
     let r6 = EnforceRule6_AIEvalsRequired(isAISystem, "pending", "0")
     let ae = AIEvalsFramework("project", query, chat_id)
     let result = ae
   }
 
-  if intent == "intent:security" then {
+  if ct_eq(intent, "intent:security") then {
     let st = SecurityTestingProtocol("project", sensitiveFeatures, query, chat_id)
     let result = st
   }
 
-  if intent == "intent:coverage" then {
+  if ct_eq(intent, "intent:coverage") then {
     let result = CmdQACoverage(query, chat_id)
   }
 
-  if intent == "intent:accessibility" then {
+  if ct_eq(intent, "intent:accessibility") then {
     let ag = AccessibilityGate("project", "true", chat_id)
     let result = ag
   }
 
-  if intent == "intent:performance" then {
+  if ct_eq(intent, "intent:performance") then {
     let pt = PerformanceTesting("project", query, chat_id)
     let result = pt
   }
 
-  if intent == "intent:chaos" then {
+  if ct_eq(intent, "intent:chaos") then {
     let ce = ChaosEngineering("project", query, chat_id)
     let result = ce
   }
 
-  if intent == "intent:hotfix" then {
+  if ct_eq(intent, "intent:hotfix") then {
     let hf = DefectDiscipline("project", "HOTFLOW: " + query, chat_id)
     let result = hf
   }
 
-  if intent == "intent:general" then {
+  if ct_eq(intent, "intent:general") then {
     // General query — route through LLM with QA context
     let _strategy_str = ""
     if length(strategy) > 0 then { let _strategy_str = "СТРАТЕГИЯ (построена):\n" + strategy + "\n\n" }
@@ -1768,14 +1768,14 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
       "Отвечай системно: что проверять, как проверять, какие failure modes, какие риски."
 
     let result = redact(to_string(TryVal(try call_llm(prompt))), "all")
-    if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+    if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   }
 
   // Step 2.5: LLM-Verifier probabilistic gate — score QA output quality
   // Non-blocking: logs score, adds warning if quality is critically low
   let qv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, result, "Testing rigor: Are test cases specific and repeatable? Coverage: Are critical paths covered? Discipline: Do recommendations follow QA hard rules?"])))
   let mut qv_score = 0.5
-  if ct_eq(to_string(qv_resp), "()") == false or contains(to_string(qv_resp), "error") == false then {
+  if ct_eq(to_string(qv_resp), "()") == false and contains(to_string(qv_resp), "error") == false then {
     let qv_parsed = TryVal(try parse_json(qv_resp))
     let qv_score = to_float(TryVal(try json_get(qv_parsed, "result", "0.5")))
     let _ = AuditLog("qa_verify_score", QA_DEPT(), "score=" + to_string(qv_score) + " intent=" + intent)
@@ -1844,68 +1844,68 @@ pattern HandleQA(query: String, chat_id: String) -> String {
   let parsed = ParseQAQuery(query)
 
   // Route by command
-  if parsed == "cmd:qa-strategy" then {
+  if ct_eq(parsed, "cmd:qa-strategy") then {
     let reply = CmdQAStrategy(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-test" then {
+  if ct_eq(parsed, "cmd:qa-test") then {
     let reply = CmdQATest(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-defect" then {
+  if ct_eq(parsed, "cmd:qa-defect") then {
     let reply = CmdQADefect(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-defects" then {
+  if ct_eq(parsed, "cmd:qa-defects") then {
     let reply = CmdQADefects(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-eval" then {
+  if ct_eq(parsed, "cmd:qa-eval") then {
     let reply = CmdQAEval(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-security" then {
+  if ct_eq(parsed, "cmd:qa-security") then {
     let reply = CmdQASecurityAudit(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-coverage" then {
+  if ct_eq(parsed, "cmd:qa-coverage") then {
     let reply = CmdQACoverage(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-runs" then {
+  if ct_eq(parsed, "cmd:qa-runs") then {
     let reply = CmdQARuns(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-monitor" then {
+  if ct_eq(parsed, "cmd:qa-monitor") then {
     let reply = CmdQAMonitor(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
   // #679: завершение прогона с программным вердиктом и проверка релиза
-  if parsed == "cmd:qa-run-done" then {
+  if ct_eq(parsed, "cmd:qa-run-done") then {
     let reply = CmdQARunDone(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
   }
 
-  if parsed == "cmd:qa-release" then {
+  if ct_eq(parsed, "cmd:qa-release") then {
     let reply = CmdQARelease(query, chat_id)
     let _ = RecordAssistantMessage(chat_id, dept, reply)
     return reply
@@ -1929,7 +1929,7 @@ pattern HandleQA(query: String, chat_id: String) -> String {
 pattern QaRiskReview(question: String) -> String {
   let prompt = "Ты отдел QA, коллега запрашивает навык risk_review: риск-обзор плана или фичи. Вопрос: " + question + "\nФормат: (1) реестр рисков (риск — вероятность — влияние); (2) какие риски блокирующие; (3) минимальный план проверок. Без приветствий и подписи."
   let r = redact(to_string(TryVal(try call_llm(prompt, question))), "all")
-  if r == "()" then { return "(коллега qa/risk_review недоступен: модель не ответила)" }
+  if ct_eq(r, "()") then { return "(коллега qa/risk_review недоступен: модель не ответила)" }
   return r
 }
 

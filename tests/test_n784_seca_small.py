@@ -213,8 +213,8 @@ class BaselineTightened(unittest.TestCase):
             "BACKEND_LICENSE_DISTRIBUTION",
         ):
             self.assertEqual(self._fam(name), 0, f"{name} должен быть 0 в эталоне")
-        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 262,
-                         "UNTRUSTED_DECISION = 262 после ст.1 #804")
+        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 118,
+                         "UNTRUSTED_DECISION = 118 после ст.1+ст.2 #804")
 
     def test_total_matches_family_sum(self):
         fams = [
@@ -238,7 +238,7 @@ class BaselineTightened(unittest.TestCase):
         # деклассифицируют untrusted-решения (+307 UNTRUSTED_DECISION),
         # +2 llm_verifier-egress (ранее за окном). Ребейзлайн
         # BASELINE_app_mlog.txt + наряд #804 (фикc-волна 0.41.x).
-        self.assertEqual(total, 272, "TOTAL = 272 после ст.1 #804 (бут-подмножество починено)")
+        self.assertEqual(total, 128, "TOTAL = 128 после ст.1+ст.2 #804 (0.41.0)")
 
     def test_untrusted_egress_tightened(self):
         # ст.4b-3: 6 -> 0; окно 0.41.0: 0 -> 2 — llm_verifier в
@@ -258,8 +258,8 @@ class BaselineTightened(unittest.TestCase):
     def test_sink_clearance(self):
         # без изменений через все окна: 3 = InitDB-класс (артефакт #801)
         self.assertEqual(self._fam("SINK_CLEARANCE"), 3)
-        # НОВОЕ окно 0.41.0 (B1/№806): решения на непроверенных данных
-        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 307)
+        # окно 0.41.0 (B1/№806): после ст.1+ст.2 #804 — остаток волны
+        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 118)
 
 
 class SharedSinkSanitize(unittest.TestCase):

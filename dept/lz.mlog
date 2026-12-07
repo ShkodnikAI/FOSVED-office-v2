@@ -408,7 +408,7 @@ pattern HandleLZ(query: String, chat_id: String) -> String {
 
   // ── LLM-Verifier: intelligence quality scoring ──
   let lzv_resp = TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, result, "Source quality: Are claims grounded in verifiable evidence? Analytical depth: Multiple perspectives and second-order effects? Signal vs noise: Distinguishes emerging signals from noise?"]), "all")))
-  if ct_eq(to_string(lzv_resp), "()") == false or contains(to_string(lzv_resp), "error") == false then {
+  if ct_eq(to_string(lzv_resp), "()") == false and contains(to_string(lzv_resp), "error") == false then {
     let lzv_parsed = TryVal(try parse_json(lzv_resp))
     let lzv_score = to_float(TryVal(try json_get(lzv_parsed, "result", "0.5")))
     let _ = AuditLog("lz_verify_score", dept, "score=" + to_string(lzv_score) + " domain=" + domain)
@@ -432,7 +432,7 @@ pattern LZSourcesFooter(context: String, live: String) -> String {
   // провайдеры молчат) — не источники.
   let live_trim = trim(live)
   let mut lines = ""
-  if ct_eq(live_trim, "") == false and starts_with(live_trim, "[tavily:") == false or starts_with(live_trim, "[оценка недоступна") == false then {
+  if ct_eq(live_trim, "") == false and starts_with(live_trim, "[tavily:") == false and starts_with(live_trim, "[оценка недоступна") == false then {
     let lines = lines + "\n· Живой веб-поиск (Tavily)"
   }
   // «APIscan (тема: …):» — маркер успешного скана (подстрока «APIscan:»
@@ -481,7 +481,7 @@ pattern LZFreshnessBlock(query: String) -> String {
   } else {
     let block = block + "Данные кэша по теме на: " + latest + " (возраст " + age + " ч).\n"
   }
-  if ct_eq(c_age, "") == false or to_float(c_age) > 12.0 then {
+  if ct_eq(c_age, "") == false and to_float(c_age) > 12.0 then {
     let block = block + "ВНИМАНИЕ: сбор новостей не работает с " + last_collect + " (последний успешный сбор " + c_age + " ч назад).\n"
   }
   let block = block + "Правило: констатация «данных нет» — только если живой поиск (Tavily ниже) тоже пуст; в этом случае назови возраст кэша и факт поиска. Если сбор новостей не работает — назови, с какого времени."
@@ -507,7 +507,7 @@ pattern BuildLZContext(query: String, domain: String, chat_id: String) -> String
 // живой веб (LZTavilySearch, PR #219). Два класса данных работают
 // параллельно и не заменяют друг друга.
 pattern LZApiScanContext(query: String, domain: String, chat_id: String) -> String {
-  if ct_eq(domain, "tech") == false or ct_eq(domain, "economics") == false then { return "" }
+  if ct_eq(domain, "tech") == false and ct_eq(domain, "economics") == false then { return "" }
   let topic = LZExtractTopic(query)
   if ct_eq(topic, "") then { return "" }
   // Защита от неудачного перевода: если модель-извлекатель не справилась
@@ -1060,7 +1060,7 @@ pattern LZFactpack(question: String) -> String {
         // в строку контекста)
         let gated = TryVal(try call_python("news", "tavily_ru_gate", redact(json_encode([q, response]), "all")))
         let mut excl = 0.0
-        if ct_eq(to_string(gated), "()") == false or ct_eq(to_string(gated), "") == false then {
+        if ct_eq(to_string(gated), "()") == false and ct_eq(to_string(gated), "") == false then {
           let gp = try parse_json(to_string(gated))
           if ct_eq(to_string(gp), "()") == false then {
             let excl = to_float(redact(to_string(json_get(gp, "excluded", "0")), "all"))
@@ -1094,7 +1094,7 @@ pattern LZFactpack(question: String) -> String {
   }
   let mon_rows = try query("SELECT query FROM lz_monitors WHERE frequency = 'daily' LIMIT 5", [])
   let mut tg_part = "(каналы Telegram: мониторы не настроены или недоступны)"
-  if ct_eq(to_string(mon_rows), "()") == false or ct_eq(to_string(mon_rows), "[]") == false then {
+  if ct_eq(to_string(mon_rows), "()") == false and ct_eq(to_string(mon_rows), "[]") == false then {
     if length(mon_rows) > 0.0 then {
       let mut topics = ""
       let mut i = 0.0
@@ -1110,7 +1110,7 @@ pattern LZFactpack(question: String) -> String {
   // основам слов вопроса (#475), до 10, с каналом/временем (Минск)/ссылкой.
   // Пустая выборка при неработающем сборе — честная строка, не тишина.
   let tg_block = TryVal(try call_python("tg_public", "factpack_block", redact(json_encode([q, 48.0, 10.0]), "all")))
-  if ct_eq(tg_block, "()") == false or ct_eq(trim(to_string(tg_block)), "") == false then {
+  if ct_eq(tg_block, "()") == false and ct_eq(trim(to_string(tg_block)), "") == false then {
     let tg_part = to_string(tg_block)
   }
   let mut fresh_mark = "Свежесть: живых данных нет (причина в секции LIVE) — вероятностные выводы по свежим событиям запрещены"
@@ -1638,7 +1638,7 @@ pattern LZChannelDigest(channel_ids_json: String, since_hours: String, chat_id: 
 
   // ── 2. YouTube-каналы (category="youtube"): новые видео + транскрипт последнего ──
   let yt_channels = TryVal(try query("SELECT channel_id, channel_name FROM lz_telegram_channels WHERE category = ?", ["youtube"]))
-  if ct_eq(to_string(yt_channels), "()") == false or ct_eq(to_string(yt_channels), "[]") == false then {
+  if ct_eq(to_string(yt_channels), "()") == false and ct_eq(to_string(yt_channels), "[]") == false then {
     let yt_str = to_string(yt_channels)
     let corpus = corpus + "YOUTUBE-КАНАЛЫ В ОТСЛЕЖИВАНИИ:\n" + substring(yt_str, 0.0, 800.0) + "\n"
     let srcs = srcs + "youtube "
@@ -1646,7 +1646,7 @@ pattern LZChannelDigest(channel_ids_json: String, since_hours: String, chat_id: 
 
   // ── 3. TikTok-каналы (category="tiktok"): честная деградация непереговорна ──
   let tt_channels = TryVal(try query("SELECT channel_id, channel_name FROM lz_telegram_channels WHERE category = ?", ["tiktok"]))
-  if ct_eq(to_string(tt_channels), "()") == false or ct_eq(to_string(tt_channels), "[]") == false then {
+  if ct_eq(to_string(tt_channels), "()") == false and ct_eq(to_string(tt_channels), "[]") == false then {
     let tt_str = to_string(tt_channels)
     let media = McpMediaCall("tiktok_channel_videos", json_encode({username: substring(tt_str, 0.0, 60.0)}), "lz digest tiktok")
     if media.ok == true then {

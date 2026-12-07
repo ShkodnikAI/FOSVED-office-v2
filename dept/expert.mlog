@@ -186,7 +186,7 @@ pattern ExpertSearchCircles(query: String, plan: String, max_searches: Float, ch
   let cap1 = max_searches / 2.0
   each line in lines {
     let q = trim(line)
-    if ct_eq(q, "") == false or used < cap1 then {
+    if ct_eq(q, "") == false and used < cap1 then {
       let r = ExpertTavilySearch(q, chat_id)
       let used = used + 1.0
       if ct_eq(r, "") == false then { let out = out + "\n[" + q + "]\n" + r + "\n" }
@@ -195,29 +195,29 @@ pattern ExpertSearchCircles(query: String, plan: String, max_searches: Float, ch
   // ── круг 2: модель отмечает непокрытые категории и пустые места ──
   let gap_sys = "План поиска разбора выполнен кругом 1. Отметь непокрытые категории и пустые места: какие факты/цифры/негативные нюансы ещё НЕ закрыты результатами поиска? Сформулируй до 6 конкретных дополнительных поисковых запросов. Один на строку, без пояснений. Если всё закрыто — верни пустой ответ."
   let gaps = redact(to_string(TryVal(try call_llm(gap_sys, "Тема: " + query + "\nПлан:\n" + substring(plan, 0.0, 1500.0) + "\n\nРезультаты круга 1 (выдержки):\n" + substring(out, 0.0, 6000.0)))), "all")
-  if ct_eq(to_string(gaps), "()") == false or length(to_string(gaps)) > 10.0 then {
+  if ct_eq(to_string(gaps), "()") == false and length(to_string(gaps)) > 10.0 then {
     let g_lines = split(to_string(gaps), "\n")
     each g in g_lines {
       let q2 = trim(g)
-      if q2 != "" and used < max_searches then {
+      if redact(q2, "all") != "" and used < max_searches then {
         let r2 = ExpertTavilySearch(q2, chat_id)
         let used = used + 1.0
-        if r2 != "" then { let out = out + "\n[" + q2 + "]\n" + r2 + "\n" }
+        if redact(r2, "all") != "" then { let out = out + "\n[" + q2 + "]\n" + r2 + "\n" }
       }
     }
   }
   // ── круг 3: только /deepexpert (если лимит не исчерпан) ──
-  if deep == true or used < max_searches then {
+  if deep == true and used < max_searches then {
     let deep_sys = "Финальный круг глубокого разбора (до 25 поисков). Что ещё проверить профессионалу мирового уровня: редкие отказы, ценовые аномалии, конкурирующие альтернативы? До 5 запросов, один на строку, без пояснений. Если нечего — пустой ответ."
     let deep_gaps = redact(to_string(TryVal(try call_llm(deep_sys, "Тема: " + query + "\nУже найдено (выдержки):\n" + substring(out, 0.0, 6000.0)))), "all")
     if to_string(deep_gaps) != "()" and length(to_string(deep_gaps)) > 10.0 then {
       let d_lines = split(to_string(deep_gaps), "\n")
       each d in d_lines {
         let q3 = trim(d)
-        if q3 != "" and used < max_searches then {
+        if redact(q3, "all") != "" and used < max_searches then {
           let r3 = ExpertTavilySearch(q3, chat_id)
           let used = used + 1.0
-          if r3 != "" then { let out = out + "\n[" + q3 + "]\n" + r3 + "\n" }
+          if redact(r3, "all") != "" then { let out = out + "\n[" + q3 + "]\n" + r3 + "\n" }
         }
       }
     }
@@ -315,7 +315,7 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
   if length(query) > 80.0 then {
     let ev_resp = TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, reply, "Depth: Professional-world-level depth? Mechanism: Every nuance has a why? Sources: Negative nuances sourced or marked as practitioner experience?"]), "all")))
     let mut ev_score = 0.5
-    if ct_eq(to_string(ev_resp), "()") == false or contains(to_string(ev_resp), "error") == false then {
+    if ct_eq(to_string(ev_resp), "()") == false and contains(to_string(ev_resp), "error") == false then {
       let ev_parsed = TryVal(try parse_json(ev_resp))
       let ev_score = to_float(TryVal(try json_get(ev_parsed, "result", "0.5")))
       let _ = AuditLog("expert_verify_score", dept, "score=" + to_string(ev_score) + " query=" + substring(query, 0.0, 60.0))
@@ -325,7 +325,7 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
       if to_string(llm_result2) != "()" then {
         let reply2 = to_string(llm_result2)
         let sel_resp = TryVal(try call_python("llm_verifier", "select", redact(json_encode([query, json_encode([reply, reply2]), "Depth: Professional depth? Mechanism: Every nuance has a why? Sources: Negative nuances sourced?"]), "all")))
-        if ct_eq(to_string(sel_resp), "()") == false or contains(to_string(sel_resp), "error") == false then {
+        if ct_eq(to_string(sel_resp), "()") == false and contains(to_string(sel_resp), "error") == false then {
           let sel_parsed = TryVal(try parse_json(sel_resp))
           let best_idx = to_int(TryVal(try json_get(sel_parsed, "result", "0")))
           if best_idx == 1 then { let reply = reply2 }
@@ -457,7 +457,7 @@ pattern BuildExpertContext(query: String, chat_id: String) -> String {
   // knowledge_artifacts реально существует (см. хотфикс #234).
   let mut cross_section = ""
   let la_rows = TryVal(try query("SELECT title, domain, status, disruption_score FROM knowledge_artifacts WHERE title LIKE ? ORDER BY updated_at DESC LIMIT 3", ["%" + query + "%"]))
-  if ct_eq(to_string(la_rows), "()") == false or length(la_rows) > 0.0 then {
+  if ct_eq(to_string(la_rows), "()") == false and length(la_rows) > 0.0 then {
     let mut lz_lines = ""
     each row in la_rows {
       let title = redact(to_string(json_get(row, "title", "")), "all")
@@ -467,7 +467,7 @@ pattern BuildExpertContext(query: String, chat_id: String) -> String {
     let cross_section = cross_section + "\n\n=== Уже отслеживается Лабораторией Знаний ===\n" + lz_lines
   }
   let osp_rows = TryVal(try query("SELECT topic, status FROM analysis WHERE topic LIKE ? ORDER BY created_at DESC LIMIT 3", ["%" + query + "%"]))
-  if ct_eq(to_string(osp_rows), "()") == false or length(osp_rows) > 0.0 then {
+  if ct_eq(to_string(osp_rows), "()") == false and length(osp_rows) > 0.0 then {
     let mut osp_lines = ""
     each row in osp_rows {
       let topic = redact(to_string(json_get(row, "topic", "")), "all")
