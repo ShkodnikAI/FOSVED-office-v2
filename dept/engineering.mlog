@@ -94,7 +94,7 @@ pattern CalcImmutableZone(calc_id: String) -> String {
   // Maps a calculation record to its storage zone for EngGateImmutable:
   // engineer_approved / archived → calc_verified (engineer-of-record document, immutable);
   // system_lockdown (kv_store, наряд №268) → lockdown (office-wide write freeze).
-  if kv_get("system_lockdown") == "true" then { return "lockdown" }
+  if ct_eq(kv_get("system_lockdown"), "true") then { return "lockdown" }
   let rows = query("SELECT status FROM engineering_calculations WHERE id = ?", [calc_id])
   if length(rows) > 0 then {
     let status = redact(to_string(json_get(get(rows, 0), "status", "")), "all")
@@ -110,7 +110,7 @@ pattern GuardMutable(calc_id: String) -> String {
   // silently mutating engineer-approved or archived calculations.
   let zone = CalcImmutableZone(calc_id)
   let gate = EngGateImmutable("engineering_calcs/" + zone + "/" + calc_id)
-  if gate != "PASS" then {
+  if ct_eq(gate, "PASS") == false then {
     let _ = AuditLog("eng_gate_immutable", "engineering", "calc_id=" + calc_id + " gate=" + gate)
     return "ЗАБЛОКИРОВАНО гейтом EngGateImmutable (" + gate + "): расчёт " + calc_id + " в неизменяемой зоне («" + zone + "»). Создайте новый расчёт вместо правки утверждённого."
   }
@@ -164,7 +164,7 @@ pattern ParseEngineeringQuery(query: String) -> Dict {
   // Extract calc_id if present (after command keyword)
   let mut calc_id = ""
   let parts = split(query, " ")
-  if command == "norms" or command == "loadcases" or command == "verify" or command == "review" or command == "show" then {
+  if ct_eq(command, "norms") or ct_eq(command, "loadcases") or ct_eq(command, "verify") or ct_eq(command, "review") or ct_eq(command, "show") then {
     if length(parts) > 1 then {
       let calc_id = to_string(get(parts, 1))
     }
@@ -200,10 +200,10 @@ pattern DeclineOutOfScope(query: String) -> String {
 
 pattern FormatVerdict(verdict: String) -> String {
   // Hard rule 10: plain verdict, no softening
-  if verdict == "passes" then { return "✅ КОНСТРУКЦИЯ ПРОХОДИТ — при условии проверки дипломированным инженером." }
-  if verdict == "fails" then { return "❌ КОНСТРУКЦИЯ НЕ ПРОХОДИТ — требуется изменение концепции или параметров." }
-  if verdict == "conditional" then { return "⚠️ УСЛОВНО ПРОХОДИТ — при выполнении указанных условий." }
-  if verdict == "needs_more_data" then { return "❓ НЕДОСТАТОЧНО ДАННЫХ — для завершения расчёта необходимы указанные параметры." }
+  if ct_eq(verdict, "needs_more_data") then { return "❓ НЕДОСТАТОЧНО ДАННЫХ — для завершения расчёта необходимы указанные параметры." }
+  if ct_eq(verdict, "fails") then { return "❌ КОНСТРУКЦИЯ НЕ ПРОХОДИТ — требуется изменение концепции или параметров." }
+  if ct_eq(verdict, "conditional") then { return "⚠️ УСЛОВНО ПРОХОДИТ — при выполнении указанных условий." }
+  if ct_eq(verdict, "needs_more_data") then { return "❓ НЕДОСТАТОЧНО ДАННЫХ — для завершения расчёта необходимы указанные параметры." }
   return verdict
 }
 
@@ -216,44 +216,44 @@ pattern GetNormSystem() -> String {
   // Normative-base switch (naryad #378): config/engineering_normbase.txt ∈ {RF, BY, EU}.
   // Default RF; missing/unknown content honestly falls back to RF (codified default).
   let nb = trim(SkillFileRead("config/engineering_normbase.txt"))  // #771 H
-  if nb == "BY" then { return "BY" }
-  if nb == "EU" then { return "EU" }
+  if ct_eq(nb, "EU") then { return "EU" }
+  if ct_eq(nb, "EU") then { return "EU" }
   return "RF"
 }
 
 pattern GetDefaultNormsFor(discipline: String, norm_system: String) -> String {
   // Default norm packs per (discipline, norm_system). Unknown combination → "[]"
   // → SetNormBase honestly refuses (hard rule 2: no calculation without a fixed norm base).
-  if norm_system == "RF" then {
-    if discipline == "structural" then {
+    if ct_eq(discipline, "structural") then {
+    if ct_eq(discipline, "structural") then {
       return "[{\"code\":\"СП 20.13330\",\"edition\":\"2016\",\"title\":\"Нагрузки и воздействия\",\"governs\":\"load_combinations\"},{\"code\":\"СП 16.13330\",\"edition\":\"2017\",\"title\":\"Стальные конструкции\",\"governs\":\"steel_design\"},{\"code\":\"СП 64.13330\",\"edition\":\"2017\",\"title\":\"Деревянные конструкции\",\"governs\":\"timber_design\"},{\"code\":\"СП 70.13330\",\"edition\":\"2016\",\"title\":\"Несущие и ограждающие конструкции\",\"governs\":\"execution\"}]"
     }
-    if discipline == "hydraulic" then {
+    if ct_eq(discipline, "hydraulic") then {
       return "[{\"code\":\"ГОСТ Р 52869\",\"edition\":\"2007\",\"title\":\"Гидроприводы объёмные\",\"governs\":\"hydraulic_systems\"},{\"code\":\"ГОСТ 17474\",\"edition\":\"2015\",\"title\":\"Гидроцилиндры\",\"governs\":\"cylinder_specs\"},{\"code\":\"ПБ 10-157-97\",\"edition\":\"2003\",\"title\":\"Правила подъёмных сооружений\",\"governs\":\"lifting_safety\"}]"
     }
-    if discipline == "power_electronics" then {
+    if ct_eq(discipline, "power_electronics") then {
       return "[{\"code\":\"ПУЭ\",\"edition\":\"7-е изд.\",\"title\":\"Правила устройства электроустановок\",\"governs\":\"electrical_safety\"},{\"code\":\"ГОСТ Р 50571\",\"edition\":\"2019\",\"title\":\"Электробезопасность\",\"governs\":\"low_voltage_installations\"},{\"code\":\"ГОСТ Р 54002\",\"edition\":\"2010\",\"title\":\"Фотоэлектрические системы\",\"governs\":\"pv_systems\"}]"
     }
   }
-  if norm_system == "BY" then {
-    if discipline == "structural" then {
+    if ct_eq(discipline, "structural") then {
+    if ct_eq(discipline, "structural") then {
       return "[{\"code\":\"СН 2.04.01-2020\",\"edition\":\"\",\"title\":\"Нагрузки и воздействия (РБ)\",\"governs\":\"load_combinations\"},{\"code\":\"СН 5.04.01-2021\",\"edition\":\"\",\"title\":\"Стальные конструкции (РБ)\",\"governs\":\"steel_design\"},{\"code\":\"СН 5.06.01-2020\",\"edition\":\"\",\"title\":\"Деревянные конструкции (РБ)\",\"governs\":\"timber_design\"}]"
     }
-    if discipline == "hydraulic" then {
+    if ct_eq(discipline, "hydraulic") then {
       return "[{\"code\":\"ГОСТ 18464-96\",\"edition\":\"\",\"title\":\"Гидрообъемные приводы. Методы испытаний\",\"governs\":\"hydraulic_testing\"},{\"code\":\"ГОСТ 17474\",\"edition\":\"\",\"title\":\"Гидроцилиндры\",\"governs\":\"cylinder_specs\"}]"
     }
-    if discipline == "power_electronics" then {
+    if ct_eq(discipline, "power_electronics") then {
       return "[{\"code\":\"ГОСТ 30331.1\",\"edition\":\"\",\"title\":\"Электроустановки зданий. Основные положения\",\"governs\":\"electrical_safety\"}]"
     }
   }
-  if norm_system == "EU" then {
-    if discipline == "structural" then {
+    if ct_eq(discipline, "structural") then {
+    if ct_eq(discipline, "structural") then {
       return "[{\"code\":\"EN 1990\",\"edition\":\"2002\",\"title\":\"Eurocode — Basis of structural design\",\"governs\":\"load_combinations\"},{\"code\":\"EN 1991\",\"edition\":\"\",\"title\":\"Eurocode 1 — Actions on structures\",\"governs\":\"actions\"},{\"code\":\"EN 1993\",\"edition\":\"\",\"title\":\"Eurocode 3 — Design of steel structures\",\"governs\":\"steel_design\"},{\"code\":\"EN 1995\",\"edition\":\"\",\"title\":\"Eurocode 5 — Design of timber structures\",\"governs\":\"timber_design\"}]"
     }
-    if discipline == "hydraulic" then {
+    if ct_eq(discipline, "hydraulic") then {
       return "[{\"code\":\"ISO 4413\",\"edition\":\"2010\",\"title\":\"Hydraulic fluid power — General rules and safety requirements\",\"governs\":\"hydraulic_systems\"},{\"code\":\"EN 982\",\"edition\":\"1996\",\"title\":\"Fluid power systems — hydraulic safety requirements\",\"governs\":\"lifting_safety\"}]"
     }
-    if discipline == "power_electronics" then {
+    if ct_eq(discipline, "power_electronics") then {
       return "[{\"code\":\"IEC 60364\",\"edition\":\"\",\"title\":\"Low-voltage electrical installations\",\"governs\":\"electrical_safety\"},{\"code\":\"IEC 62446\",\"edition\":\"\",\"title\":\"Photovoltaic systems — documentation and commissioning\",\"governs\":\"pv_systems\"}]"
     }
   }
@@ -269,7 +269,7 @@ pattern SetNormBase(calc_id: String, discipline: String, norm_system: String, no
   // Hard rule 2: no calculation without a fixed norm base
   // Immunity gate (naryad #378): approved/archived calculations are immutable
   let gm = GuardMutable(calc_id)
-  if gm != "" then { return gm }
+  if ct_eq(gm, "") == false then { return gm }
   // Gate: if norms_json is empty, use discipline defaults for the given norm_system
   let norms = norms_json
   if norms_json == "" or norms_json == "[]" then { let norms = GetDefaultNormsFor(discipline, norm_system) }
@@ -296,13 +296,13 @@ pattern SetNormBase(calc_id: String, discipline: String, norm_system: String, no
 
 pattern GetDefaultLoadCases(discipline: String, object_type: String) -> String {
   // Returns JSON array of default load cases by discipline
-  if discipline == "structural" then {
+  if ct_eq(discipline, "structural") then {
     return "[{\"case\":\"Собственный вес\",\"type\":\"permanent\",\"source\":\"вес конструкции\"},{\"case\":\"Снеговая нагрузка\",\"type\":\"snow\",\"source\":\"СП 20.13330\"},{\"case\":\"Ветровая нагрузка\",\"type\":\"wind\",\"source\":\"СП 20.13330\"},{\"case\":\"Эксплуатационная\",\"type\":\"operational\",\"source\":\"нормативная\"},{\"case\":\"Аварийная (обрыв связи)\",\"type\":\"emergency\",\"source\":\"СП 20.13330\"}]"
   }
-  if discipline == "hydraulic" then {
+  if ct_eq(discipline, "hydraulic") then {
     return "[{\"case\":\"Рабочее выдвижение\",\"type\":\"operational\",\"source\":\"номинальное\"},{\"case\":\"Рабочее втягивание\",\"type\":\"operational\",\"source\":\"номинальное\"},{\"case\":\"Удержание на весу\",\"type\":\"emergency\",\"source\":\"статический\"},{\"case\":\"Динамический удар\",\"type\":\"emergency\",\"source\":\"аварийный\"},{\"case\":\"Потеря давления\",\"type\":\"emergency\",\"source\":\"отказ насоса\"}]"
   }
-  if discipline == "power_electronics" then {
+  if ct_eq(discipline, "power_electronics") then {
     return "[{\"case\":\"Номинальная мощность\",\"type\":\"operational\",\"source\":\"STC\"},{\"case\":\"Холодный день — пик напряжения\",\"type\":\"environmental\",\"source\":\"V_oc при T_min\"},{\"case\":\"Жаркий день — минимум мощности\",\"type\":\"environmental\",\"source\":\"P_mpp при T_max\"},{\"case\":\"Короткое замыкание\",\"type\":\"emergency\",\"source\":\"защита\"},{\"case\":\"Обрыв цепи\",\"type\":\"emergency\",\"source\":\"отказ\"}]"
   }
   return "[]"
@@ -312,7 +312,7 @@ pattern SetLoadCases(calc_id: String, discipline: String, load_cases_json: Strin
   // Hard rule 3: every load case enumerated before calculation
   // Immunity gate (naryad #378): approved/archived calculations are immutable
   let gm = GuardMutable(calc_id)
-  if gm != "" then { return gm }
+  if ct_eq(gm, "") == false then { return gm }
   let lc = load_cases_json
   if load_cases_json == "" or load_cases_json == "[]" then { let lc = GetDefaultLoadCases(discipline, "") }
 
@@ -515,9 +515,9 @@ pattern AssembleDocumentation(
 }
 
 pattern DisciplineNameRU(discipline: String) -> String {
-  if discipline == "structural" then { return "Строительная механика" }
-  if discipline == "hydraulic" then { return "Гидравлика" }
-  if discipline == "power_electronics" then { return "Силовая электроника" }
+  if ct_eq(discipline, "power_electronics") then { return "Силовая электроника" }
+  if ct_eq(discipline, "hydraulic") then { return "Гидравлика" }
+  if ct_eq(discipline, "power_electronics") then { return "Силовая электроника" }
   return discipline
 }
 
@@ -882,7 +882,7 @@ pattern ThirdPartyCalcReview(discipline: String, document: String) -> Dict {
 // ── /calc — Create or list calculations ───────────────────────────────
 pattern CreateCalculation(discipline: String, title: String, chat_id: String) -> String {
   // Validate discipline
-  if discipline != "structural" and discipline != "hydraulic" and discipline != "power_electronics" then {
+  if ct_eq(discipline, "structural") == false and ct_eq(discipline, "hydraulic") == false or ct_eq(discipline, "power_electronics") == false then {
     return EngineeringWrapWithDisclaimer("Неизвестная дисциплина: " + discipline + "\n\nДоступные: structural (строймеханика), hydraulic (гидравлика), power_electronics (силовая электроника)")
   }
 
@@ -1121,11 +1121,11 @@ pattern FullPipeline(query: String, discipline: String, chat_id: String) -> Stri
   // Step 5.5: safety-factor hard gate (naryad #378 — gate was declared but never called).
   // Non-numeric safety_factor ("N/A") — gate not applicable, recorded honestly in audit.
   let sf_num = TryVal(try to_float(calc_result.safety_factor))
-  if to_string(sf_num) == "()" then {
+  if ct_eq(to_string(sf_num), "()") then {
     let _ = AuditLog("eng_gate_safety", "engineering", "calc_id=" + calc_id + " safety_factor non-numeric (" + calc_result.safety_factor + ") — gate not applicable")
   } else {
     let sf_gate = EngGateSafetyFactor(calc_result.safety_factor)
-    if sf_gate != "PASS" then {
+    if ct_eq(sf_gate, "PASS") == false then {
       let _ = AuditLog("eng_gate_safety", "engineering", "calc_id=" + calc_id + " gate=" + sf_gate + " safety_factor=" + calc_result.safety_factor)
       return EngineeringWrapWithDisclaimer("РАСЧЁТ ОСТАНОВЛЕН гейтом запаса прочности: коэффициент " + calc_result.safety_factor + " ниже кодифицированного минимума.\n\nРасчёт не может быть передан инженеру. Требуется изменение конструкции, материалов или пересчёт с обоснованным коэффициентом запаса.")
     }
@@ -1173,7 +1173,7 @@ pattern RouteByCommand(parsed: Dict, chat_id: String) -> String {
   let cmd = parsed.command
 
   // /calc — create or list
-  if cmd == "calc" then {
+  if ct_eq(cmd, "calc") then {
     if parsed.discipline == "unknown" then {
       return ListCalculations(chat_id, 10)
     }
@@ -1181,19 +1181,19 @@ pattern RouteByCommand(parsed: Dict, chat_id: String) -> String {
   }
 
   // /calc-norms — fix normative base
-  if cmd == "norms" then {
+  if ct_eq(cmd, "norms") then {
     if parsed.calc_id == "" then { return "Укажите ID расчёта: /calc-norms <id>" }
     return SetNormBase(parsed.calc_id, parsed.discipline, GetNormSystem(), "")
   }
 
   // /calc-loadcases — enumerate load cases
-  if cmd == "loadcases" then {
+  if ct_eq(cmd, "loadcases") then {
     if parsed.calc_id == "" then { return "Укажите ID расчёта: /calc-loadcases <id>" }
     return SetLoadCases(parsed.calc_id, parsed.discipline, "", "", "")
   }
 
   // /calc-verify — independent verification
-  if cmd == "verify" then {
+  if ct_eq(cmd, "verify") then {
     if parsed.calc_id == "" then { return "Укажите ID расчёта: /calc-verify <id>" }
     let row = query("SELECT result_summary, discipline FROM engineering_calculations WHERE id = ?", [parsed.calc_id])
     if length(row) == 0 then { return "Расчёт не найден: " + parsed.calc_id }
@@ -1205,24 +1205,24 @@ pattern RouteByCommand(parsed: Dict, chat_id: String) -> String {
   }
 
   // /calc-review — engineer review
-  if cmd == "review" then {
+  if ct_eq(cmd, "review") then {
     if parsed.calc_id == "" then { return "Укажите ID расчёта: /calc-review <id>" }
     return "Передайте расчёт " + parsed.calc_id + " дипломированному инженеру.\n\nПосле проверки: /calc-review " + parsed.calc_id + " <approved|corrected> <заметки>"
   }
 
   // /calc-show — display
-  if cmd == "show" then {
+  if ct_eq(cmd, "show") then {
     if parsed.calc_id == "" then { return "Укажите ID расчёта: /calc-show <id>" }
     return ShowCalculation(parsed.calc_id)
   }
 
   // /eng-score — metrics
-  if cmd == "score" then {
+  if ct_eq(cmd, "score") then {
     return EngineeringScore()
   }
 
   // /eng-archive — search archive
-  if cmd == "archive" then {
+  if ct_eq(cmd, "archive") then {
     return EngineeringSearchArchive(parsed.discipline, 20)
   }
 
@@ -1257,7 +1257,7 @@ pattern HandleEngineering(query: String, chat_id: String) -> String {
 
   // ── LLM-Verifier: engineering calculation quality ──
   let engv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, output, "Formula correctness: Are engineering formulas and units applied correctly? Safety margins: Are appropriate safety factors included? Unit consistency: Are all values in consistent units throughout?"])))
-  if to_string(engv_resp) != "()" and contains(to_string(engv_resp), "error") == false then {
+  if ct_eq(to_string(engv_resp), "()") == false or contains(to_string(engv_resp), "error") == false then {
     let engv_parsed = TryVal(try parse_json(engv_resp))
     let engv_score = to_float(TryVal(try json_get(engv_parsed, "result", "0.5")))
     let _ = AuditLog("engineering_verify_score", dept, "score=" + to_string(engv_score))

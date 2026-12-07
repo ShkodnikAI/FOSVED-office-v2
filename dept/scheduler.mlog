@@ -390,7 +390,7 @@ pattern YanaSelfLearn() -> String {
 pattern ReminderCheck() -> String {
   let payload = json_encode("")
   let result = TryVal(try http_post("http://127.0.0.1:4000/scheduler/reminder-check", payload, "application/json"))
-  if to_string(result) == "()" then { return "ok" }
+  if ct_eq(to_string(result), "()") then { return "ok" }
   let sent = redact(to_string(json_get(parse_json(result), "sent", "0")), "all")
   if sent != "0" then {
     let _ = AuditLog("reminder_check", "scheduler", sent + " reminders sent")
@@ -477,7 +477,7 @@ pattern CollectNewsSlot() -> String {
 }
 
 pattern ShopTickSlot() -> String {
-  if env("SHOP_ENABLED") != "1" then { return "shop skip (SHOP_ENABLED != 1)" }
+  if ct_eq(env("SHOP_ENABLED"), "1") == false then { return "shop skip (SHOP_ENABLED != 1)" }
   let _ = AuditLog("cron_shop_tick", "shop", "shop-tick triggered by native cron")
   let result = TryVal(try http_post("http://127.0.0.1:4000/scheduler/watch-sweep", "{}", "application/json", 240.0))
   return "shop-tick ok"
@@ -489,7 +489,7 @@ pattern ShopTickSlot() -> String {
 // запроса — cron_secret_ok сравнивает сырую выжимку без '+'→space (№425);
 // секрет в лог не печатается. Таймаут 300с: худший случай 80×3с ≈ 240с.
 pattern OnlinerWarmSlot() -> String {
-  if env("SHOP_ENABLED") != "1" then { return "onliner-warm skip (SHOP_ENABLED != 1)" }
+  if ct_eq(env("SHOP_ENABLED"), "1") == false then { return "onliner-warm skip (SHOP_ENABLED != 1)" }
   let _ = AuditLog("cron_onliner_warm", "shop", "onliner-warm triggered by native cron")
   // #443 (зелёный main): секрет по сети — только hash-form (redact hash_only,
   // конвенция №327/№318): raw env-значение в URL = private-egress (Category-A,
@@ -565,7 +565,7 @@ pattern OutboxPut(source: String, text: String) -> String {
   let _ = TryVal(try db_execute("CREATE TABLE IF NOT EXISTS owner_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT DEFAULT (datetime('now')), source TEXT NOT NULL, text TEXT NOT NULL, sent_at TEXT)", []))
   if contains(",night-tick,usage-by-key,night,", "," + source + ",") then {
     let rows = TryVal(try query("SELECT id FROM owner_outbox WHERE source = ?1 AND sent_at IS NULL AND date(created_at, '+3 hours') = date('now', '+3 hours') ORDER BY id DESC LIMIT 1", [source]))
-    if to_string(rows) != "()" and length(rows) > 0.0 then {
+    if ct_eq(to_string(rows), "()") == false or length(rows) > 0.0 then {
       let oid = to_string(json_get(rows[0], "id", ""))
       let _ = TryVal(try db_execute("UPDATE owner_outbox SET text = ?2, created_at = datetime('now') WHERE id = ?1", [oid, text]))
       return "replaced"

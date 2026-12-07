@@ -765,7 +765,7 @@ pattern LogSessionEvent(chat_id: String, event_type: String, dept: String, data:
 pattern GetModelFallbackChain(dept: String) -> String {
   // FOIP-003.15: Check tier-specific override first
   let tier = kv_get("query_tier")
-  if tier != "" then {
+  if ct_eq(tier, "") == false then {
     let tier_file = "config/tier_" + tier + ".txt"
     let tier_content = redact(read_file(tier_file), "all")
     if tier_content != "" then {
@@ -808,7 +808,7 @@ pattern GetModelFallbackChain(dept: String) -> String {
 
 pattern IsModelCooled(model: String) -> String {
   let fails = kv_get("fails:" + model)
-  if fails == "" then { return "available" }
+  if ct_eq(fails, "") then { return "available" }
   if to_int(fails) >= 3 then { return "cooled" }
   return "available"
 }
@@ -816,7 +816,7 @@ pattern IsModelCooled(model: String) -> String {
 pattern MarkModelFail(model: String) -> String {
   let fails = kv_get("fails:" + model)
   let mut count = 0
-  if fails != "" then { count = to_int(fails) }
+  if ct_eq(fails, "") == false then { count = to_int(fails) }
   let _ = kv_set("fails:" + model, to_string(count + 1))
   return "ok"
 }
@@ -848,7 +848,7 @@ pattern ClearModelFails(model: String) -> String {
 // ============================================================
 pattern SecretMatches(received: String, env_name: String) -> Bool {
   let expected_raw = env(env_name)
-  if expected_raw == "" then { return false }
+  if ct_eq(expected_raw, "") then { return false }
   let expected = to_string(redact(redact(expected_raw, "hash_only"), "hash_only"))
   if redact(received, "hash_only") == expected then { return true }
   return false
@@ -867,7 +867,7 @@ pattern RequireInternalAuth() -> String {
   // ([ROUTE_HANDLER_ERROR]) на стенде без токена (аудит 02.11, 09:29Z).
   // env_or возвращает дефолт, auth-off из комментария ниже снова работает.
   let expected = env_or("INTERNAL_API_TOKEN", "")
-  if expected == "" then { return "ok" }
+  if ct_eq(expected, "") then { return "ok" }
   if SecretMatches(token, "INTERNAL_API_TOKEN") then { return "ok" }
   return "unauthorized"
 }
@@ -882,7 +882,7 @@ pattern ClassifyQueryTier(text: String, dept: String) -> String {
   each cmd in quick_cmds {
     if t == cmd then { return "quick" }
   }
-  if t == "\u043f\u0440\u0438\u0432\u0435\u0442" or t == "\u0437\u0434\u0440\u0430\u0432\u0441\u0442\u0432\u0443\u0439" or t == "\u0441\u043f\u0430\u0441\u0438\u0431\u043e" or t == "\u043e\u043a" or t == "ok" or t == "hello" then { return "quick" }
+  if ct_eq(t, "\u043f\u0440\u0438\u0432\u0435\u0442") or ct_eq(t, "\u0437\u0434\u0440\u0430\u0432\u0441\u0442\u0432\u0443\u0439") or ct_eq(t, "\u0441\u043f\u0430\u0441\u0438\u0431\u043e") or ct_eq(t, "\u043e\u043a") or ct_eq(t, "ok") or ct_eq(t, "hello") then { return "quick" }
   if length(t) < 20.0 then { return "quick" }
   if starts_with(text, "/osp deep") then { return "deep" }
   if starts_with(text, "/osp full") then { return "deep" }
@@ -908,14 +908,14 @@ pattern ClassifyQueryTier(text: String, dept: String) -> String {
 pattern GetProviderRateLimit(provider: String) -> String {
   let key = "rate_limit:" + provider
   let val = kv_get(key)
-  if val != "" then { return val }
+  if ct_eq(val, "") == false then { return val }
   return "20"
 }
 
 pattern CheckRateLimit(provider: String) -> String {
   let limit = to_float(GetProviderRateLimit(provider))
   let rows = query("SELECT COUNT(*) as c FROM rate_limits WHERE provider = ? AND created_at > datetime('now', '-1 minute')", [provider])
-  if to_string(rows) == "()" then { return "ok" }
+  if ct_eq(to_string(rows), "()") then { return "ok" }
   let count = to_float(json_get(rows[0], "c", "0"))
   if count >= limit then { return "limited" }
   return "ok"
@@ -930,9 +930,9 @@ pattern RecordRateLimitCall(provider: String) -> String {
 
 pattern CallLLMResilient(dept: String, messages: String) -> String {
   let chain = TryVal(try GetModelFallbackChain(dept))
-  if to_string(chain) == "()" then { return json_encode({reply: "Error: GetModelFallbackChain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "GetModelFallbackChain"}) }
+  if ct_eq(to_string(chain), "()") then { return json_encode({reply: "Error: GetModelFallbackChain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "GetModelFallbackChain"}) }
   let models = TryVal(try split(chain, ","))
-  if to_string(models) == "()" then { return json_encode({reply: "Error: split chain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "split"}) }
+  if ct_eq(to_string(models), "()") then { return json_encode({reply: "Error: split chain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "split"}) }
   let mut last_error = ""
   let mut reply = ""
   let mut used_model = ""
@@ -1032,7 +1032,7 @@ pattern GetModelCostPer1M(model: String, direction: String) -> String {
   // direction: "in" or "out"
   let key = "model_cost:" + model + ":" + direction
   let val = kv_get(key)
-  if val == "" then {
+  if ct_eq(val, "") then {
     if direction == "in" then { return "0.000002" }
     return "0.000006"
   }
@@ -1134,7 +1134,7 @@ pattern ShowCosts(chat_id: String) -> String {
 
 
 pattern RecordModelResult(dept: String, model: String, success: String) -> String {
-  if success != "ok" then {
+  if ct_eq(success, "ok") == false then {
     let _ = LogModelFailure(dept, dept, model, "fallback triggered")
   }
   return "ok"
@@ -1194,7 +1194,7 @@ pattern GetInjectedContext(dept: String) -> String {
   // (F2, Handler error: expected value at line 1 column 2).
   if length(rows) == 0.0 then { return "" }
   let merged = to_string(json_get(get(rows, 0), "merged", ""))
-  if merged == "" then { return "" }
+  if ct_eq(merged, "") then { return "" }
   let _ = TryVal(try db_execute("UPDATE team_board SET delivered = 1 WHERE from_dept = 'owner' AND delivered = 0 AND tags LIKE ?1", ["%\"" + dept + "\"%"]))
   return merged
 }
@@ -1206,7 +1206,7 @@ pattern SteerDept(dept: String, correction: String) -> String {
 
 pattern GetSteerContext(dept: String) -> String {
   let ctx = kv_get("steer:" + dept)
-  if ctx != "" then {
+  if ct_eq(ctx, "") == false then {
     let _ = kv_set("steer:" + dept, "")
   }
   return ctx
@@ -1327,15 +1327,15 @@ pattern ScoreDept(dept: String) -> String {
   // B3 #640: старые строки dept_archive без card_kind (наряды и пр.) в
   // метрики не попадают — счётчики считают только карточки контракта
   let d1 = TryVal(try query("SELECT COUNT(*) as cnt FROM dept_archive WHERE dept = ? AND card_kind IS NOT NULL", [dept]))
-  if to_string(d1) == "()" then { return "Score: " + dept + "\n[Ошибка запроса к БД]" }
+  if ct_eq(to_string(d1), "()") then { return "Score: " + dept + "\n[Ошибка запроса к БД]" }
   let d2 = TryVal(try query("SELECT COUNT(*) as cnt FROM dept_archive WHERE dept = ? AND card_kind IS NOT NULL AND status = 'resolved'", [dept]))
   let d3 = TryVal(try query("SELECT COUNT(*) as cnt FROM dept_archive WHERE dept = ? AND card_kind IS NOT NULL AND status = 'published'", [dept]))
   // №422: COUNT(*) приходит числом — redact(число) = рантайм-ошибка; to_string до мойки
   let g1 = redact(to_string(TryVal(try json_get(d1[0], "cnt", "0"))), "all")
   let mut g2 = "0"
-  if to_string(d2) != "()" then { g2 = to_string(TryVal(try json_get(d2[0], "cnt", "0"))) }
+  if ct_eq(to_string(d2), "()") == false then { g2 = to_string(TryVal(try json_get(d2[0], "cnt", "0"))) }
   let mut g3 = "0"
-  if to_string(d3) != "()" then { g3 = to_string(TryVal(try json_get(d3[0], "cnt", "0"))) }
+  if ct_eq(to_string(d3), "()") == false then { g3 = to_string(TryVal(try json_get(d3[0], "cnt", "0"))) }
   let total = to_string(g1)
   let verified = to_string(g2)
   let drafted = to_string(g3)
@@ -1359,7 +1359,7 @@ pattern ScoreDept(dept: String) -> String {
 }
 
 pattern ArchiveSearch(dept: String, filter_text: String) -> String {
-  if filter_text != "" then {
+  if ct_eq(filter_text, "") == false then {
     return query("SELECT id, topic, status, created_at FROM dept_archive WHERE dept = ? AND topic LIKE ? ORDER BY created_at DESC LIMIT 10", [dept, "%" + filter_text + "%"])
   } else {
     return query("SELECT id, topic, status, created_at FROM dept_archive WHERE dept = ? ORDER BY created_at DESC LIMIT 10", [dept])
@@ -1390,7 +1390,7 @@ pattern FormatArchiveRows(rows: Any) -> String {
 
 pattern ReadConsensus() -> String {
   let content = redact(read_file("memories/consensus.mlog"), "all")
-  if content == "" then { return "" }
+  if ct_eq(content, "") then { return "" }
   // Extract only the section between === CONSENSUS === markers
   let start_marker = "=== CONSENSUS ==="
   let end_marker = "=== END CONSENSUS ==="
@@ -1496,7 +1496,7 @@ pattern VerifyReply(query: String, reply: String, dept: String) -> String {
   if length(query) < 30.0 then { return "0.9" }
   if length(reply) < 50.0 then { return "0.9" }
   // Skip for yana — already has its own verify at line 1552
-  if dept == "yana" then { return "0.9" }
+  if ct_eq(dept, "yana") then { return "0.9" }
   let v_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Accuracy: Correct information? Relevance: Addresses question? No hallucination?"])))
   if ct_eq(to_string(v_resp), "()") then { return "0.8" }
   // v_resp may be a bare float or a JSON string
@@ -1537,7 +1537,7 @@ pattern GetBudgetedHistory(chat_id: String, limit: String, max_tokens_str: Strin
 
 pattern GetExpertPersona(dept: String) -> String {
   let content = redact(read_file("library/personas.mlog"), "all")
-  if content == "" then { return "" }
+  if ct_eq(content, "") then { return "" }
   // Find the section for this department: "## dept"
   let marker = "## " + dept
   if contains(content, marker) == false then { return "" }
@@ -1561,7 +1561,7 @@ pattern GetExpertPersona(dept: String) -> String {
 
 pattern GetBrandContract() -> String {
   let content = redact(read_file("library/brand.mlog"), "all")
-  if content == "" then { return "" }
+  if ct_eq(content, "") then { return "" }
   // Trim to 2000 chars max
   if length(content) > 2000.0 then {
     let content = substring(content, 0.0, 2000.0) + "\n... (brand contract truncated)"
@@ -1658,7 +1658,7 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   // TEAM-2 #481 A.3: маркеры ASK — консультации коллег и второй проход;
   // маркеры не доходят владельцу, не более одного доп. прохода
   let enhanced = TeamSecondPass(dept, query, context, reply)
-  if enhanced != "" then { let reply = enhanced }
+  if ct_eq(enhanced, "") == false then { let reply = enhanced }
   let used_model = redact(to_string(json_get(parsed, "model", "")), "all")
   let tokens_in = redact(to_string(json_get(parsed, "tokens_in", "0")), "all")
   let tokens_out = redact(to_string(json_get(parsed, "tokens_out", "0")), "all")
@@ -1829,7 +1829,7 @@ pattern NightLzPhase() -> String {
   // Ранние return вместо присваиваний в no-else if (не пробрасываются).
   // Возвращает json {line: String, failed: Float}.
   let begin = NightPhaseBegin("lz")
-  if begin == "done" then {
+  if ct_eq(begin, "done") then {
     return json_encode({line: "ЛЗ: уже выполнялась ночью — полный отчёт в 09:10", failed: 0.0})
   }
   let _ = AuditLog("night_lz_daily", "lz", "triggering lz-daily from night cycle")
@@ -2085,7 +2085,7 @@ pattern NightSlot() -> String {
 
   let frows = TryVal(try query("SELECT COUNT(*) as cnt FROM admin_findings WHERE status='open'", []))
   let mut findings_open = 0.0
-  if to_string(frows) != "()" and length(frows) > 0.0 then {
+  if ct_eq(to_string(frows), "()") == false or length(frows) > 0.0 then {
     findings_open = to_float(TryVal(try json_get(get(frows, 0.0), "cnt", "0")))
   }
   // №707 A.2: разрешение здоровья — приоритет источников, не усреднение:
@@ -2134,14 +2134,14 @@ pattern NightSlot() -> String {
 // ============================================================
 pattern ReposAccessToken() -> String {
   let s = env("CRON_SECRET")
-  if s == "" then { return "" }
+  if ct_eq(s, "") then { return "" }
   return substring(to_string(redact(s + ":repos", "hash_only")), 6.0, 22.0)
 }
 
 pattern ReposAccessGuard() -> String {
   let t = redact(query_param("t"), "all")
   let expected = ReposAccessToken()
-  if expected == "" then { return "fail" }
+  if ct_eq(expected, "") then { return "fail" }
   if t == expected then { return "ok" }
   return "fail"
 }
@@ -3339,7 +3339,7 @@ pattern WebhookBody() -> String {
           let body = json_encode({item_id: to_float(iid), source: src, decision: decision})
           let resp = TryVal(try http_post("http://127.0.0.1:4000/review/decide", redact(body, "all"), "application/json"))
           let _ = AuditLog("review_" + decision, "owner", "review " + target)
-          if to_string(resp) == "()" then {
+          if ct_eq(to_string(resp), "()") then {
             let _ = SendTelegramReply(cb_chat_id, "Ревью не применено — proxy недоступен.")
           } else {
             if decision == "approve" then {
@@ -3653,7 +3653,7 @@ pattern WebhookBody() -> String {
       let context_line = ""
       if length(recent_rows) > 0.0 then {
         let first_row = TryVal(try get(recent_rows, 0.0))
-        if to_string(first_row) != "()" then {
+        if ct_eq(to_string(first_row), "()") == false then {
           let recent_dept = redact(to_string(TryVal(try json_get(first_row, "dept", ""))), "all")
           if recent_dept != "" then {
             let context_line = "Контекст: ответ отдела " + recent_dept
@@ -4340,7 +4340,7 @@ pattern WebhookBody() -> String {
       } else {
         // No args: show archive status
         let last_rows = TryVal(try query("SELECT id, dept, title FROM miniapp_responses ORDER BY created_at DESC LIMIT 1", []))
-        if to_string(last_rows) == "()" or length(last_rows) == 0.0 then {
+        if ct_eq(to_string(last_rows), "()") or length(last_rows) == 0.0 then {
           let _ = SendTelegramReply(chat_id, "No reports to archive.")
         } else {
           let first = TryVal(try get(last_rows, 0.0))
@@ -4473,12 +4473,12 @@ pattern WebhookBody() -> String {
     }
     if starts_with(text, "/route-review") then {
       let portion = TryVal(try RouteReviewPortion())
-      if to_string(portion) == "()" then {
+      if ct_eq(to_string(portion), "()") then {
         let _ = SendTelegramReply(chat_id, "Порция ревью недоступна (сбой RouteReviewPortion) — повторите.")
         return respond("200 ok")
       }
       let rows = TryVal(try parse_json(to_string(portion)))
-      if to_string(rows) == "()" or length(rows) == 0.0 then {
+      if ct_eq(to_string(rows), "()") or length(rows) == 0.0 then {
         let _ = SendTelegramReply(chat_id, "Неразмеченных кандидатов нет. Запустите /route-candidates.")
         return respond("200 ok")
       }
@@ -4494,7 +4494,7 @@ pattern WebhookBody() -> String {
         let row3 = json_encode([{text: "другой…", callback_data: "rq:" + id_s + ":other"}, {text: "убрать", callback_data: "rq:" + id_s + ":drop"}])
         let msg = "{\"chat_id\": " + to_string(to_float(chat_id)) + ", \"text\": " + json_encode("Кандидат " + id_s + " (предложено: " + proposed + "):\n" + text_short) + ", \"reply_markup\": {\"inline_keyboard\": [" + row1 + "," + row2 + "," + row3 + "]}}"
         let resp = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(msg, "all"), "application/json"))
-        if to_string(resp) != "()" then { let sent = sent + 1.0 }
+        if ct_eq(to_string(resp), "()") == false then { let sent = sent + 1.0 }
       }
       let _ = AuditLog("route_review", "routing", "sent=" + to_string(sent))
       let _ = SendTelegramReply(chat_id, "Отправлено " + to_string(sent) + " кандидатов. Отмечайте кнопками; следующая порция — снова /route-review.")
@@ -5504,7 +5504,7 @@ return respond("200 ok") }
       // (по совпадению с активным проектом); иначе — обычный dev-путь
       let forge_hint = ""
       let forge_rows_f = TryVal(try query("SELECT COUNT(*) as c FROM forge_projects WHERE status = 'active'", []))
-      if to_string(forge_rows_f) != "()" then {
+      if ct_eq(to_string(forge_rows_f), "()") == false then {
         let n_active = to_float(json_get(get(forge_rows_f, 0), "c", "0"))
         if n_active > 0.0 and contains(lower(text), "сделай") then {
           let forge_hint = ForgeFromDevRequest(query, chat_id)
@@ -5829,7 +5829,7 @@ pattern DispatchYanaDelegationRetry(reply: String, query: String, chat_id: Strin
   // #771 G: причина броска — TryResult.error.message (см. HandleYanaRetry).
   let tr = try DispatchYanaDelegation(reply, query, chat_id)
   let del = TryVal(tr)
-  if to_string(del) != "()" then { return del }
+  if ct_eq(to_string(del), "()") == false then { return del }
   let err = redact(substring(TryVal(try to_string(tr.error.message)), 0.0, 160.0), "all")
   sleep(8.0)
   let tr2 = try DispatchYanaDelegation(reply, query, chat_id)
@@ -5859,7 +5859,7 @@ pattern SeamDeptKnown(dept: String) -> String {
 pattern SeamProbeQueuePush(dept: String) -> String {
   let queue = kv_get("seam_probe_queue")
   if trim(kv_get("seam_probe_cur")) == dept then { return "already" }
-  if trim(queue) != "" then {
+  if ct_eq(trim(queue), "") == false then {
     each p in split(queue, ",") {
       if trim(to_string(p)) == dept then { return "already" }
     }
@@ -5891,7 +5891,7 @@ pattern SeamStatusTable() -> String {
   let g_rows = query("SELECT value FROM system_settings WHERE key = 'card_seam_enabled'", [])
   let mut global_s = "off"
   if length(g_rows) > 0.0 then {
-    if to_string(json_get(get(g_rows, 0.0), "value", "")) == "on" then { let global_s = "on" }
+    if ct_eq(to_string(json_get(get(g_rows, 0.0), "value", "")), "on") then { let global_s = "on" }
   }
   let mut out = "Шов карточки — глобальный выключатель: " + global_s + " (порог 80%, окно 7 дней)\n"
   each d in CardSeamDepts() {
@@ -5907,7 +5907,7 @@ pattern SeamStatusTable() -> String {
     let k_rows = query("SELECT value FROM system_settings WHERE key = ?1", ["card_seam_enabled:" + dept])
     let mut seam_s = "off"
     if length(k_rows) > 0.0 then {
-      if to_string(json_get(get(k_rows, 0.0), "value", "")) == "on" then { let seam_s = "on" }
+      if ct_eq(to_string(json_get(get(k_rows, 0.0), "value", "")), "on") then { let seam_s = "on" }
     }
     let out = out + dept + " | " + probe_s + " | шов " + seam_s + "\n"
   }
@@ -5917,13 +5917,13 @@ pattern SeamStatusTable() -> String {
 // /seam on <dept>: программный гейт — замер есть, не старше 7 дней,
 // ok/n ≥ 0.80. Иначе отказ с причиной (обход порога запрещён нарядом #669).
 pattern SeamEnable(dept: String) -> String {
-  if dept == "" then { return "Usage: /seam on <dept>" }
-  if SeamDeptKnown(dept) == "no" then { return "Отдел " + dept + " не участвует в замере шва. Отделы: " + CardSeamDeptsList() }
+  if ct_eq(SeamDeptKnown(dept), "no") then { return "Отдел " + dept + " не участвует в замере шва. Отделы: " + CardSeamDeptsList() }
+  if ct_eq(SeamDeptKnown(dept), "no") then { return "Отдел " + dept + " не участвует в замере шва. Отделы: " + CardSeamDeptsList() }
   let last = CardSeamLastRun(dept)
-  if last == "" then { return "Отказ: замера нет. Сначала /seam-probe " + dept }
+  if ct_eq(last, "") then { return "Отказ: замера нет. Сначала /seam-probe " + dept }
   if CardSeamLastRunFresh(dept) == false then { return "Отказ: замер старше 7 дней. Запусти /seam-probe " + dept }
   let j = TryVal(try parse_json(last))
-  if to_string(j) == "()" then { return "Отказ: замер не читается — повтори /seam-probe " + dept }
+  if ct_eq(to_string(j), "()") then { return "Отказ: замер не читается — повтори /seam-probe " + dept }
   let ok = to_float_or(to_string(json_get(j, "ok", "0")), 0.0)
   let n = to_float_or(to_string(json_get(j, "n", "0")), 0.0)
   if n <= 0.0 then { return "Отказ: замер пустой (n=0). Запусти /seam-probe " + dept }
@@ -5938,7 +5938,7 @@ pattern SeamEnable(dept: String) -> String {
 
 // /seam off <dept> — выключить отдел; /seam off all — глобальный выключатель.
 pattern SeamDisable(arg: String) -> String {
-  if arg == "" then { return "Usage: /seam off <dept> | /seam off all" }
+  if ct_eq(arg, "") then { return "Usage: /seam off <dept> | /seam off all" }
   let _ = CardEnsureSchema()
   if arg == "all" then {
     let _ = db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('card_seam_enabled', 'off')", [])
@@ -5980,7 +5980,7 @@ pattern SeamProbeSlot() -> String {
     kv_set("seam_probe_models", "")
   }
   let text = TryVal(try CardSeamProbe(dept))
-  if to_string(text) == "()" then {
+  if ct_eq(to_string(text), "()") then {
     kv_set("seam_probe_cur", "")
     let _ = AuditLog("seam_probe", dept, "slot: CardSeamProbe crashed")
     let _ = SendTelegramReply(OwnerTelegramId(), "Замер " + dept + " не удался: сбой CardSeamProbe (audit_log).")
@@ -5992,7 +5992,7 @@ pattern SeamProbeSlot() -> String {
     let _ = SendTelegramReply(OwnerTelegramId(), to_string(text))
     return "seam-probe: FAIL " + dept
   }
-  if trim(to_string(text)) != "" then {
+  if ct_eq(trim(to_string(text)), "") == false then {
     kv_set("seam_probe_cur", "")
     let _ = AuditLog("seam_probe", dept, substring(to_string(text), 0.0, 200.0))
     let _ = SendTelegramReply(OwnerTelegramId(), to_string(text))
@@ -6035,12 +6035,12 @@ pattern RouteCandidatesSlot() -> String {
   let target = to_float_or(kv_get("route_eval_target"), 200.0)
   let cursor = to_float_or(kv_get("route_eval_cursor"), 0.0)
   let batch = TryVal(try RouteSelectBatch(chat, cursor, 40.0))
-  if to_string(batch) == "()" then { return "route-candidates: batch failed" }
+  if ct_eq(to_string(batch), "()") then { return "route-candidates: batch failed" }
   let bp = TryVal(try parse_json(to_string(batch)))
-  if to_string(bp) == "()" then { return "route-candidates: batch unparsable" }
+  if ct_eq(to_string(bp), "()") then { return "route-candidates: batch unparsable" }
   let max_id = to_float(json_get(bp, "max_id", "0"))
   let items = TryVal(try parse_json(to_string(json_get(bp, "items", "[]"))))
-  if to_string(items) == "()" then { return "route-candidates: items unparsable" }
+  if ct_eq(to_string(items), "()") then { return "route-candidates: items unparsable" }
   let mut amb = to_float_or(kv_get("route_eval_amb"), 0.0)
   each it in items {
     let h = redact(to_string(json_get(it, "hash", "")), "all")
@@ -6217,7 +6217,7 @@ pattern KKAskSlot() -> String {
   each d in KKWaveDepts() {
     let dept = to_string(d)
     let mut line = TryVal(try KKAskForDept(dept))
-    if to_string(line) == "()" then { let line = dept + ": сбой генерации (audit_log)" }
+    if ct_eq(to_string(line), "()") then { let line = dept + ": сбой генерации (audit_log)" }
     if summary == "" then { let summary = to_string(line) } else { let summary = summary + "; " + to_string(line) }
   }
   let _ = AuditLog("kk_ask", "kavalnya", substring(summary, 0.0, 400.0))
@@ -6227,10 +6227,10 @@ pattern KKAskSlot() -> String {
 // Отправка SVG-карточки Кавальни существующим путём (наряд E):
 // RenderSvgPdfViaProxy → /render-svg-pdf, затем SendVisualDocument.
 pattern KKSendCard(chat_id: String, svg: String, w: Float, h: Float, caption: String) -> String {
-  if to_string(svg) == "()" or trim(to_string(svg)) == "" then { return "" }
+  if ct_eq(to_string(svg), "()") or ct_eq(trim(to_string(svg)), "") then { return "" }
   let fpath = "/tmp/kk_" + to_string(to_int(time())) + ".pdf"
   let ok = RenderSvgPdfViaProxy(fpath, to_string(svg), w, h)
-  if ok != "ok" then { return "" }
+  if ct_eq(ok, "ok") == false then { return "" }
   return SendVisualDocument(chat_id, fpath, caption)
 }
 

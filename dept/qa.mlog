@@ -117,7 +117,7 @@ pattern QA_ENV_PRODUCTION() -> String { return "production" }
 
 // Rule 1: No release approval without passed test suite on critical scenarios
 pattern EnforceRule1_NoReleaseWithoutPassedSuite(project: String, criticalPassed: String, environment: String) -> String {
-  if criticalPassed != "true" then {
+  if ct_eq(criticalPassed, "true") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 1: release blocked — critical scenarios not passed for " + project)
     return "ОТКАЗ: Релиз заблокирован. Критические сценарии не пройдены. Каждый релиз требует passed test suite на критических сценариях. Запустите критические тесты и обеспечьте passing verdict."
   }
@@ -143,7 +143,7 @@ pattern EnforceRule2_FailureModesRequired(strategy: String, failureModes: String
 
 // Rule 3: No defect closure without regression test added
 pattern EnforceRule3_RegressionOnClosure(defectId: String, hasRegressionTest: String) -> String {
-  if hasRegressionTest != "true" then {
+  if ct_eq(hasRegressionTest, "true") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 3: defect " + defectId + " closure without regression test")
     return "ОТКАЗ: Дефект #" + defectId + " не может быть закрыт без регрессионного теста. Каждый закрытый дефект обязан иметь регрессионный тест, предотвращающий повторное появление."
   }
@@ -152,7 +152,7 @@ pattern EnforceRule3_RegressionOnClosure(defectId: String, hasRegressionTest: St
 
 // Rule 4: No "manual testing only" — automated tests mandatory
 pattern EnforceRule4_AutomatedTestsRequired(testPlan: String, hasAutomated: String) -> String {
-  if hasAutomated != "true" then {
+  if ct_eq(hasAutomated, "true") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 4: manual-only testing rejected")
     return "ОТКАЗ: Только ручное тестирование недопустимо. Автоматизированные тесты обязательны. Минимум: unit (70%), integration (20%), e2e (10%) по тест-пирамиде."
   }
@@ -180,7 +180,7 @@ pattern EnforceRule5_SecurityScanRequired(projectFeatures: String, hasSecuritySc
 
 // Rule 6: No AI-system release without AI evals on minimum 50 cases
 pattern EnforceRule6_AIEvalsRequired(isAISystem: String, evalCasesRun: String, evalPassRate: String) -> String {
-  if isAISystem != "true" then { return "PASS" }
+  if ct_eq(isAISystem, "true") == false then { return "PASS" }
   if length(evalCasesRun) == 0 then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 6: AI system release without evals")
     return "ОТКАЗ: AI-система не может быть выпущена без AI evals. Минимум " + QA_AI_MIN_CASES() + " тестовых кейсов с метриками groundedness≥0.85, relevance≥0.85, faithfulness≥0.90, prompt_injection_resistance≥0.95."
@@ -202,8 +202,8 @@ pattern EnforceRule6_AIEvalsRequired(isAISystem: String, evalCasesRun: String, e
 
 // Rule 7: No accessibility skip — every production release passes WCAG AA
 pattern EnforceRule7_AccessibilityRequired(isProductionRelease: String, wcagResult: String) -> String {
-  if isProductionRelease != "true" then { return "PASS" }
-  if wcagResult != "AA"  and  wcagResult != "AAA" then {
+  if ct_eq(wcagResult, "AA") == false or ct_eq(wcagResult, "AAA") == false then {
+  if ct_eq(wcagResult, "AA") == false or ct_eq(wcagResult, "AAA") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 7: production release without WCAG AA — got: " + wcagResult)
     return "ОТКАЗ: Production релиз без WCAG AA недопустим. Каждый production релиз обязан проходить WCAG AA минимум. Текущий результат: " + wcagResult + ". Исправьте accessibility находки."
   }
@@ -222,7 +222,7 @@ pattern EnforceRule8_NoProdTesting(environment: String) -> String {
 // Rule 9: Every critical defect → incident in archive + root cause analysis
 pattern EnforceRule9_CriticalDefectIncident(severity: String, hasIncident: String, hasRCA: String) -> String {
   if severity != QA_SEV_CRITICAL() then { return "PASS" }
-  if hasIncident != "true" then {
+  if ct_eq(hasIncident, "true") == false then {
     let _ = AuditLog("hard_rule_violation", QA_DEPT(), "Rule 9: critical defect without incident record")
     return "ОТКАЗ: Critical дефект обязан иметь incident record в архиве. Создайте incident перед дальнейшей работой."
   }
@@ -254,7 +254,7 @@ pattern EnforceRule11_NoFlakyTestsInCI(testSuite: String, flakyCount: String) ->
 pattern QaEnforceHardRules(query: String, environment: String, project: String, projectFeatures: String) -> String {
   // Rule 4: check for manual-only
   let r4 = EnforceRule4_AutomatedTestsRequired(query, "true")
-  if r4 != "PASS" then { return r4 }
+  if ct_eq(r4, "PASS") == false then { return r4 }
 
   // Rule 8: no production testing
   let r8 = EnforceRule8_NoProdTesting(environment)
@@ -481,7 +481,7 @@ pattern TransitionDefect(defectId: String, newState: String, regressionTestAdded
   // Rule 9: Critical defect needs incident + RCA before closure
   if newState == QA_DF_VERIFIED()  and  currentSeverity == QA_SEV_CRITICAL() then {
     let r9 = EnforceRule9_CriticalDefectIncident(currentSeverity, hasIncident, hasRCA)
-    if r9 != "PASS" then { return r9 }
+    if ct_eq(r9, "PASS") == false then { return r9 }
   }
 
   // Update defect
@@ -526,7 +526,7 @@ pattern LoadSkillTier2(testType: String) -> String {
   if testType == QA_TT_E2E() then { names = "e2e-testing-with-playwright" }
   if testType == QA_TT_SECURITY() then { names = "security-testing-protocol" }
   if testType == QA_TT_AI_EVAL() then { names = "ai-evals-framework" }
-  if names == "" then {
+  if ct_eq(names, "") then {
     // For mixed/general: load all Tier 2
     names = "unit-testing-craft,integration-testing-patterns,e2e-testing-with-playwright,security-testing-protocol,ai-evals-framework"
   }
@@ -548,7 +548,7 @@ pattern LoadSkillTier3(explicitRequest: String) -> String {
   if contains(lower(explicitRequest), "chaos")  or  contains(lower(explicitRequest), "хаос") then {
     names = "chaos-engineering"
   }
-  if names == "" then { return "" }
+  if ct_eq(names, "") then { return "" }
   return SkillsAppend("", names, SkillsLevelByDepth(1), 12000.0, "qa")
 }
 
@@ -876,7 +876,7 @@ pattern CmdQAStrategy(query: String, chat_id: String) -> String {
 
   // Rule 2: Verify strategy has failure modes
   let r2 = EnforceRule2_FailureModesRequired(strategy, "detected_from_strategy")
-  if r2 != "PASS" then {
+  if ct_eq(r2, "PASS") == false then {
     return r2 + "\n\nСтратегия должна содержать секцию failure modes."
   }
 
@@ -889,7 +889,7 @@ pattern CmdQAStrategy(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }
@@ -930,7 +930,7 @@ pattern CmdQATest(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }
@@ -1005,7 +1005,7 @@ pattern CmdQAEval(query: String, chat_id: String) -> String {
   let isAISystem = json_get(parsed, "isAISystem", "false")
 
   // If not explicitly AI, check
-  if isAISystem != "true" then {
+  if ct_eq(isAISystem, "true") == false then {
     let _ = AuditLog("qa_eval_warning", QA_DEPT(), "/qa-eval called for non-AI project — proceeding with eval")
   }
 
@@ -1422,7 +1422,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
     // #679 A.2/A.3: программный вердикт pass — qa-run-done признаётся
     // наравне со старым passed: гейт судит по данным последнего завершённого прогона
     let trVerdict = to_string(json_get(get(latestRun, 0.0), "verdict", ""))
-    if trVerdict == "passed" or trVerdict == "pass" then { let criticalPassed = "true" }
+    if ct_eq(trVerdict, "passed") or ct_eq(trVerdict, "pass") then { let criticalPassed = "true" }
   }
   let r1 = EnforceRule1_NoReleaseWithoutPassedSuite(project, criticalPassed, environment)
   if r1 != "PASS" then {
@@ -1493,7 +1493,7 @@ pattern ReleaseGate(project: String, environment: String, isAISystem: String, pr
     [project]
   )
   let secFindings = to_string(json_get(get(secFindingsRows, 0.0), "total", "-1"))
-  if secFindings != "0" then {
+  if ct_eq(secFindings, "0") == false then {
     let gateResults = gateResults + "❌ Security: High+ findings exist in latest audit\n"
     let blocked = true
   } else {
@@ -1664,7 +1664,7 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
 
   // Hard rules gate
   let rules = QaEnforceHardRules(query, environment, "project", sensitiveFeatures)
-  if rules != "PASS" then { return rules }
+  if ct_eq(rules, "PASS") == false then { return rules }
 
   // Load skills
   let skills = LoadAllSkills(testType, query)
@@ -1675,7 +1675,7 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
     let strategy = TestStrategyDesign("project", testType, query, chat_id)
     // Rule 2: Strategy must have failure modes
     let r2 = EnforceRule2_FailureModesRequired(strategy, "from_strategy")
-    if r2 != "PASS" then {
+    if ct_eq(r2, "PASS") == false then {
       return r2
     }
   }
@@ -1775,7 +1775,7 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
   // Non-blocking: logs score, adds warning if quality is critically low
   let qv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, result, "Testing rigor: Are test cases specific and repeatable? Coverage: Are critical paths covered? Discipline: Do recommendations follow QA hard rules?"])))
   let mut qv_score = 0.5
-  if to_string(qv_resp) != "()" and contains(to_string(qv_resp), "error") == false then {
+  if ct_eq(to_string(qv_resp), "()") == false or contains(to_string(qv_resp), "error") == false then {
     let qv_parsed = TryVal(try parse_json(qv_resp))
     let qv_score = to_float(TryVal(try json_get(qv_parsed, "result", "0.5")))
     let _ = AuditLog("qa_verify_score", QA_DEPT(), "score=" + to_string(qv_score) + " intent=" + intent)
@@ -1805,7 +1805,7 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   return reply
 }

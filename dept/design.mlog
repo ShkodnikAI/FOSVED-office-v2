@@ -151,7 +151,7 @@ pattern ParseDesignQuery(query: String) -> Dict {
   // Extract artifact_id if present (after command keyword)
   let mut artifact_id = ""
   let parts = split(query, " ")
-  if command != "free_text" and command != "design" then {
+  if ct_eq(command, "free_text") == false or ct_eq(command, "design") == false then {
     if length(parts) > 1 then {
       let artifact_id = to_string(get(parts, 1))
     }
@@ -196,8 +196,8 @@ pattern GateA11yCheck(artifact_type: String, wcag_level: String, a11y_score: Flo
 
 // Hard rule 2: No one-off design — every component enters design system
 pattern GateDesignSystemEntry(artifact_type: String, design_system_id: String) -> Dict {
-  if artifact_type == "component_spec" or artifact_type == "mockup" or artifact_type == "wireframe" then {
-    if design_system_id == "" then {
+    if ct_eq(design_system_id, "") then {
+    if ct_eq(design_system_id, "") then {
       return {
         passes: false,
         message: "🚫 ЖЁСТКОЕ ПРАВИЛО 2: Каждый компонент должен быть включён в дизайн-систему. Укажите design_system_id или создайте новую командой /design-system."
@@ -212,7 +212,7 @@ pattern GateDesignSystemEntry(artifact_type: String, design_system_id: String) -
 
 // Hard rule 3: No free styles — design tokens mandatory
 pattern GateDesignTokens(tokens_json: String) -> Dict {
-  if tokens_json == "" or tokens_json == "{}" or tokens_json == "null" then {
+  if ct_eq(tokens_json, "") or ct_eq(tokens_json, "{}") or ct_eq(tokens_json, "null") then {
     return {
       passes: false,
       message: "🚫 ЖЁСТКОЕ ПРАВИЛО 3: Свободные стили запрещены. Все визуальные свойства должны использовать дизайн-токены (цвет, отступы, типографика, радиус)."
@@ -242,7 +242,7 @@ pattern GateDesignTokens(tokens_json: String) -> Dict {
 
 // Hard rule 4: No dev handoff without explicit state specs (7 states)
 pattern GateInteractionStates(artifact_type: String, states_json: String) -> Dict {
-  if artifact_type == "component_spec" then {
+  if ct_eq(artifact_type, "component_spec") then {
     let has_default = contains(states_json, "default")
     let has_hover = contains(states_json, "hover")
     let has_focus = contains(states_json, "focus")
@@ -274,7 +274,7 @@ pattern GateInteractionStates(artifact_type: String, states_json: String) -> Dic
 
 // Hard rule 5: No ignoring mobile — every design has mobile-first or responsive view
 pattern GateResponsiveDesign(artifact_type: String, has_mobile: Bool, has_responsive: Bool) -> Dict {
-  if artifact_type == "wireframe" or artifact_type == "mockup" or artifact_type == "component_spec" or artifact_type == "prototype" then {
+  if ct_eq(artifact_type, "wireframe") or ct_eq(artifact_type, "mockup") or ct_eq(artifact_type, "component_spec") or ct_eq(artifact_type, "prototype") then {
     if (has_mobile == false) and (has_responsive == false) then {
       return {
         passes: false,
@@ -290,7 +290,7 @@ pattern GateResponsiveDesign(artifact_type: String, has_mobile: Bool, has_respon
 
 // Hard rule 6: No design without user task definition
 pattern GateUserTasks(user_tasks_json: String) -> Dict {
-  if user_tasks_json == "" or user_tasks_json == "[]" or user_tasks_json == "null" then {
+  if ct_eq(user_tasks_json, "") or ct_eq(user_tasks_json, "[]") or ct_eq(user_tasks_json, "null") then {
     return {
       passes: false,
       message: "🚫 ЖЁСТКОЕ ПРАВИЛО 6: Дизайн без определения пользовательских задач недопустим. Укажите задачи (какую проблему решает пользователь, какой результат ожидает)."
@@ -335,7 +335,7 @@ pattern GateDevReviewBeforeImplementation(status: String, dev_review_done: Bool)
 
 // Hard rule 10: No stock-photo style imagery without justification
 pattern GateStockPhotoUsage(uses_stock: Bool, justification: String) -> Dict {
-  if uses_stock and justification == "" then {
+  if uses_stock or ct_eq(justification, "") then {
     return {
       passes: false,
       message: "🚫 ЖЁСТКОЕ ПРАВИЛО 10: Использование стоковых изображений требует обоснования. Почему сток предпочтительнее оригинальной съёмки/иллюстрации?"
@@ -850,7 +850,7 @@ pattern GenerateComponentSpec(artifact_id: String, chat_id: String) -> String {
 
 // /design-system — manage design system
 pattern ManageDesignSystem(action: String, chat_id: String) -> String {
-  if action == "tokens" or action == "" then {
+  if ct_eq(action, "tokens") or ct_eq(action, "") then {
     // Show current Fosved token set
     let mut output = "═══════════════════════════════════════\n"
     let output = output + "FOSVED DESIGN TOKENS\n"
@@ -1382,7 +1382,7 @@ pattern RouteDesignCommand(parsed: Dict, chat_id: String) -> String {
   let cmd = parsed.command
 
   // /design — create new artifact
-  if cmd == "design" then {
+  if ct_eq(cmd, "design") then {
     if parsed.artifact_type == "unknown" then {
       return ListDesignArtifacts(chat_id, 10)
     }
@@ -1390,13 +1390,13 @@ pattern RouteDesignCommand(parsed: Dict, chat_id: String) -> String {
   }
 
   // /design-spec — generate component spec
-  if cmd == "design_spec" then {
+  if ct_eq(cmd, "design_spec") then {
     if parsed.artifact_id == "" then { return "Укажите ID артефакта: /design-spec <id>" }
     return GenerateComponentSpec(parsed.artifact_id, chat_id)
   }
 
   // /design-system — manage design system
-  if cmd == "design_system" then {
+  if ct_eq(cmd, "design_system") then {
     let action = "tokens"
     if contains(lower(parsed.task_description), "audit") then { let action = "audit" }
     if contains(lower(parsed.task_description), "contrast") then { let action = "contrast" }
@@ -1404,18 +1404,18 @@ pattern RouteDesignCommand(parsed: Dict, chat_id: String) -> String {
   }
 
   // /design-show — display artifact
-  if cmd == "design_show" then {
+  if ct_eq(cmd, "design_show") then {
     if parsed.artifact_id == "" then { return "Укажите ID артефакта: /design-show <id>" }
     return ShowDesignArtifact(parsed.artifact_id)
   }
 
   // /design-artifacts — list artifacts
-  if cmd == "design_artifacts" then {
+  if ct_eq(cmd, "design_artifacts") then {
     return ListDesignArtifacts(chat_id, 20)
   }
 
   // /design-research — conduct user research
-  if cmd == "design_research" then {
+  if ct_eq(cmd, "design_research") then {
     let parts = split(parsed.task_description, " ")
     let domain = "general"
     if length(parts) > 1 then { let domain = join(slice(parts, 1, length(parts)), " ") }
@@ -1423,7 +1423,7 @@ pattern RouteDesignCommand(parsed: Dict, chat_id: String) -> String {
   }
 
   // /design-iterate — iterate on artifact
-  if cmd == "design_iterate" then {
+  if ct_eq(cmd, "design_iterate") then {
     if parsed.artifact_id == "" then { return "Укажите ID артефакта и обратную связь: /design-iterate <id> <обратная связь>" }
     // Extract feedback from after artifact_id
     let parts = split(parsed.task_description, " ")
@@ -1433,7 +1433,7 @@ pattern RouteDesignCommand(parsed: Dict, chat_id: String) -> String {
   }
 
   // /design-approve — approve artifact
-  if cmd == "design_approve" then {
+  if ct_eq(cmd, "design_approve") then {
     if parsed.artifact_id == "" then { return "Укажите ID артефакта: /design-approve <id>" }
     return ApproveDesignArtifact(parsed.artifact_id, parsed.wcag_level, chat_id)
   }

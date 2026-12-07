@@ -119,10 +119,10 @@ pattern SlotProbe(report: String) -> String {{
 // ── сценарии данных ─────────────────────────────────────────────────────
 pattern Main1(x: String) -> String {{
   let _ = InitDB()
-  let _ = db_execute("DELETE FROM tg_calls", [])
-  let _ = db_execute("DELETE FROM audit_log", [])
-  let _ = db_execute("DELETE FROM miniapp_responses", [])
-  let _ = db_execute("DELETE FROM owner_outbox", [])
+  let _ = db_execute_with_grant(grant_issue("db:delete:tg_calls", 3600.0, "once"), "DELETE FROM tg_calls", [])
+  let _ = db_execute_with_grant(grant_issue("db:delete:audit_log", 3600.0, "once"), "DELETE FROM audit_log", [])
+  let _ = db_execute_with_grant(grant_issue("db:delete:miniapp_responses", 3600.0, "once"), "DELETE FROM miniapp_responses", [])
+  let _ = db_execute_with_grant(grant_issue("db:delete:owner_outbox", 3600.0, "once"), "DELETE FROM owner_outbox", [])
   let scen = env("N786_SCENARIO")
   if scen == "fail" then {{
     // Мутация INSERT: триггер RAISE(ABORT) на source='night-tick' —

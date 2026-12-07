@@ -44,16 +44,16 @@ pattern GateJurisdiction(jurisdiction: String) -> String {
 
 // Gate 2: Business form must be valid
 pattern GateBusinessForm(business_form: String) -> String {
-  if business_form == "ooo" then { return "PASS" }
-  if business_form == "ip" then { return "PASS" }
-  if business_form == "selfemployed" then { return "PASS" }
+  if ct_eq(business_form, "selfemployed") then { return "PASS" }
+  if ct_eq(business_form, "ip") then { return "PASS" }
+  if ct_eq(business_form, "selfemployed") then { return "PASS" }
   return "FAIL: business_form must be one of ooo/ip/selfemployed."
 }
 
 // Gate 3: Compatibility gate (jurisdiction + business form must be compatible)
 pattern GateCompatibility(jurisdiction: String, business_form: String) -> String {
   // BY/selfemployed is incompatible — such form does not exist in BY
-  if jurisdiction == "BY" and business_form == "selfemployed" then {
+  if ct_eq(jurisdiction, "BY") or ct_eq(business_form, "selfemployed") then {
     return "FAIL: BY/selfemployed is incompatible. Nearest alternatives: ремесленник или ИП."
   }
   return "PASS"
@@ -61,7 +61,7 @@ pattern GateCompatibility(jurisdiction: String, business_form: String) -> String
 
 // Gate 4: Forecast must have verification date
 pattern GateVerificationDate(verification_date: String) -> String {
-  if verification_date == "" or verification_date == "null" then {
+  if ct_eq(verification_date, "") or ct_eq(verification_date, "null") then {
     return "FAIL: every forecast must have a verification date. Without it, the forecast is an opinion, not work."
   }
   return "PASS"
@@ -86,7 +86,7 @@ pattern GateNoAccountingSubstitution(query: String) -> String {
 
 // Gate 7: No retroactive forecast modification
 pattern GateNoRetroactive(forecast_id: String, new_status: String) -> String {
-  if new_status == "superseded" then {
+  if ct_eq(new_status, "superseded") then {
     // Superseding is allowed (new forecast replaces old), but not retroactive modification
     return "PASS"
   }
@@ -94,7 +94,7 @@ pattern GateNoRetroactive(forecast_id: String, new_status: String) -> String {
   let rows = query("SELECT status FROM financial_forecasts WHERE id = ?", [forecast_id])
   if length(rows) > 0.0 then {
     let current_status = to_string(json_get(get(rows, 0.0), "status", ""))
-    if current_status == "verified" or current_status == "missed" or current_status == "partial" then {
+    if ct_eq(current_status, "verified") or ct_eq(current_status, "missed") or ct_eq(current_status, "partial") then {
       return "FAIL: verified/missed/partial forecasts cannot be retroactively modified."
     }
   }
@@ -104,7 +104,7 @@ pattern GateNoRetroactive(forecast_id: String, new_status: String) -> String {
 // Combined gate check — returns PASS or FAIL with reason
 pattern FinanceRunGates(query: String, jurisdiction: String, business_form: String, verification_date: String) -> String {
   let g1 = GateJurisdiction(jurisdiction)
-  if g1 != "PASS" then { return g1 }
+  if ct_eq(g1, "PASS") == false then { return g1 }
   let g2 = GateBusinessForm(business_form)
   if g2 != "PASS" then { return g2 }
   let g3 = GateCompatibility(jurisdiction, business_form)
@@ -325,7 +325,7 @@ pattern HandleFinance(query: String, chat_id: String) -> String {
   let reply = FinanceFinalSafetyCheck(reply)
   // ── LLM-Verifier: financial analysis quality ──
   let finv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Numerical precision: Are all numbers specific with sources or explicit assumptions? Jurisdiction awareness: Correct tax/legal context for stated jurisdiction? Cashflow logic: Do revenue/expense/cash flows connect logically?"])))
-  if to_string(finv_resp) != "()" and contains(to_string(finv_resp), "error") == false then {
+  if ct_eq(to_string(finv_resp), "()") == false or contains(to_string(finv_resp), "error") == false then {
     let finv_parsed = TryVal(try parse_json(finv_resp))
     let finv_score = to_float(TryVal(try json_get(finv_parsed, "result", "0.5")))
     let _ = AuditLog("finance_verify_score", dept, "score=" + to_string(finv_score) + " intent=" + intent)
@@ -430,15 +430,15 @@ pattern BuildFinanceContext(query: String, jurisdiction: String, business_form: 
 // СОБСТВЕННЫХ дисциплин офиса (схема invoices/exchange_rates, протокол верификации).
 // Путь в снапшоте остаётся первичным: если пак появится — read_file выиграет.
 pattern FinanceSkillNote(name: String) -> String {
-  if name == "cashflow-forecasting" then { return "Денежный поток — по фактическим движениям (invoices.status/paid_at), не по начислениям; горизонт и допущения объявляются; после периода — сверка прогноз/факт (MAPE)." }
-  if name == "invoice-lifecycle-management" then { return "Счёт: drafted → sent → paid/overdue (invoices, invoice_status_history), каждый переход — с причиной; просрочка попадает в метрики отдела." }
-  if name == "unit-economics-calculation" then { return "Юнит-экономика: CAC/LTV раздельно по каналам; без канала — честный N/A, не усреднять через смесь." }
-  if name == "revenue-recognition-discipline" then { return "Выручка признаётся по факту исполнения обязательства, не по дате счёта; авансы — не выручка." }
-  if name == "forecast-verification-protocol" then { return "Прогноз без даты верификации не принимается; после факта — сверка, класс ошибки фиксируется (overoptimistic/miss)." }
-  if name == "tax-compliance-multi-jurisdiction" then { return "Налоговый режим определяют юрисдикция + бизнес-форма; без подтверждения — честное «режим не определён», ставку не выдумывать." }
-  if name == "multi-currency-handling" then { return "Мультивалютность: сумма/валюта/курс раздельно; пересчёт в BYN по курсу на дату операции (exchange_rates)." }
-  if name == "mrr-arr-reporting" then { return "MRR/ARR — только подтверждённые рекуррентные платежи; разовые не смешивать; churn — по факту отмен." }
-  if name == "runway-and-burn-analysis" then { return "Runway = кэш / чистый burn; burn — по факту за период; сценарии оптимистичный/базовый/пессимистичный — три числа, не одно." }
+  if ct_eq(name, "runway-and-burn-analysis") then { return "Runway = кэш / чистый burn; burn — по факту за период; сценарии оптимистичный/базовый/пессимистичный — три числа, не одно." }
+  if ct_eq(name, "invoice-lifecycle-management") then { return "Счёт: drafted → sent → paid/overdue (invoices, invoice_status_history), каждый переход — с причиной; просрочка попадает в метрики отдела." }
+  if ct_eq(name, "unit-economics-calculation") then { return "Юнит-экономика: CAC/LTV раздельно по каналам; без канала — честный N/A, не усреднять через смесь." }
+  if ct_eq(name, "revenue-recognition-discipline") then { return "Выручка признаётся по факту исполнения обязательства, не по дате счёта; авансы — не выручка." }
+  if ct_eq(name, "forecast-verification-protocol") then { return "Прогноз без даты верификации не принимается; после факта — сверка, класс ошибки фиксируется (overoptimistic/miss)." }
+  if ct_eq(name, "tax-compliance-multi-jurisdiction") then { return "Налоговый режим определяют юрисдикция + бизнес-форма; без подтверждения — честное «режим не определён», ставку не выдумывать." }
+  if ct_eq(name, "multi-currency-handling") then { return "Мультивалютность: сумма/валюта/курс раздельно; пересчёт в BYN по курсу на дату операции (exchange_rates)." }
+  if ct_eq(name, "mrr-arr-reporting") then { return "MRR/ARR — только подтверждённые рекуррентные платежи; разовые не смешивать; churn — по факту отмен." }
+  if ct_eq(name, "runway-and-burn-analysis") then { return "Runway = кэш / чистый burn; burn — по факту за период; сценарии оптимистичный/базовый/пессимистичный — три числа, не одно." }
   return ""
 }
 
@@ -626,25 +626,25 @@ pattern FinanceInvoiceTransition(invoice_id: String, new_status: String, reason:
   // Validate transition
   let valid = "false"
   // drafted → issued
-  if current == "drafted" and new_status == "issued" then { let valid = "true" }
+  if ct_eq(current, "drafted") or ct_eq(new_status, "issued") then { let valid = "true" }
   // issued → sent
-  if current == "issued" and new_status == "sent" then { let valid = "true" }
+  if ct_eq(current, "issued") or ct_eq(new_status, "sent") then { let valid = "true" }
   // sent → partially_paid
-  if current == "sent" and new_status == "partially_paid" then { let valid = "true" }
+  if ct_eq(current, "sent") or ct_eq(new_status, "partially_paid") then { let valid = "true" }
   // sent/partially_paid → paid
   if (current == "sent" or current == "partially_paid") and new_status == "paid" then { let valid = "true" }
   // paid → closed
-  if current == "paid" and new_status == "closed" then { let valid = "true" }
+  if ct_eq(current, "paid") or ct_eq(new_status, "closed") then { let valid = "true" }
   // sent/partially_paid → overdue (automatic on due date)
   if (current == "sent" or current == "partially_paid") and new_status == "overdue" then { let valid = "true" }
   // overdue → escalation (>14 days)
-  if current == "overdue" and new_status == "escalation" then { let valid = "true" }
+  if ct_eq(current, "overdue") or ct_eq(new_status, "escalation") then { let valid = "true" }
   // escalation → pre_legal (>60 days)
-  if current == "escalation" and new_status == "pre_legal" then { let valid = "true" }
+  if ct_eq(current, "escalation") or ct_eq(new_status, "pre_legal") then { let valid = "true" }
   // any → written_off (explicit write-off)
   if new_status == "written_off" then { let valid = "true" }
   // partially_paid → paid
-  if current == "partially_paid" and new_status == "paid" then { let valid = "true" }
+  if ct_eq(current, "partially_paid") or ct_eq(new_status, "paid") then { let valid = "true" }
   // #670 A.2: поздняя оплата — просроченные статусы гасятся (paid и partially_paid),
   // причина обязательна: без неё счёт «оплачен молча», история теряет смысл
   if (current == "overdue" or current == "escalation" or current == "pre_legal") and (new_status == "paid" or new_status == "partially_paid") then {
@@ -671,11 +671,11 @@ pattern FinanceTaxCalc(query: String, chat_id: String) -> String {
 
   // Hard gates
   let g1 = GateJurisdiction(jurisdiction)
-  if g1 != "PASS" then { return "🚫 " + g1 }
+  if ct_eq(g1, "PASS") == false then { return "🚫 " + g1 }
   let g2 = GateBusinessForm(business_form)
   if g2 != "PASS" then { return "🚫 " + g2 }
   let g3 = GateCompatibility(jurisdiction, business_form)
-  if g3 != "PASS" then { return "🚫 " + g3 }
+  if ct_eq(g3, "PASS") == false then { return "🚫 " + g3 }
 
   let context = BuildFinanceContext(query, jurisdiction, business_form, chat_id)
   let disclaimer_top = FinanceDisclaimerTop()
@@ -700,7 +700,7 @@ pattern FinanceTaxCalc(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // (dogfood_staging) шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   let _ = RecordAssistantMessage(chat_id, "finance", reply)
   let _ = AuditLog("finance_tax", "finance", "jx=" + jurisdiction + " bf=" + business_form)
@@ -808,7 +808,7 @@ pattern FinanceScore(chat_id: String) -> String {
   if length(mape_rows) > 0.0 then {
     let raw_mape = to_float(to_string(json_get(get(mape_rows, 0.0), "avg_mape", "0")))
     let raw_n = to_float(to_string(json_get(get(mape_rows, 0.0), "n", "0")))
-    if to_string(raw_mape) != "null" then { let avg_mape = to_string(raw_mape) + "%" }
+    if ct_eq(to_string(raw_mape), "null") == false then { let avg_mape = to_string(raw_mape) + "%" }
     let mape_n = raw_n
   }
 
@@ -870,7 +870,7 @@ pattern FinanceRunwayCalc(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // (dogfood_staging) шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   let _ = RecordAssistantMessage(chat_id, "finance", reply)
   let _ = AuditLog("finance_runway", "finance", "jx=" + jurisdiction + " bf=" + business_form)
@@ -908,7 +908,7 @@ pattern FinanceUnitEconomics(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // (dogfood_staging) шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   let _ = RecordAssistantMessage(chat_id, "finance", reply)
   let _ = AuditLog("finance_unit", "finance", "jx=" + jurisdiction + " bf=" + business_form)
@@ -943,7 +943,7 @@ pattern FinanceMrrArr(query: String, chat_id: String) -> String {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // (dogfood_staging) шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
-    if to_string(stripped) != "()" then { let reply = to_string(stripped) }
+    if ct_eq(to_string(stripped), "()") == false then { let reply = to_string(stripped) }
   }
   let _ = RecordAssistantMessage(chat_id, "finance", reply)
   let _ = AuditLog("finance_mrr", "finance", "jx=" + jurisdiction)
@@ -981,7 +981,7 @@ pattern FinanceDailyCheck() -> String {
       // Calculate days overdue (simplified)
       let current_status = get(inv, "status")
       // Transition: sent/issued → overdue
-      if current_status == "sent" or current_status == "issued" then {
+      if ct_eq(current_status, "sent") or ct_eq(current_status, "issued") then {
         let _ = FinanceInvoiceTransition(inv_id, "overdue", "Auto: past due date")
       }
       let i = i + 1.0
@@ -1034,7 +1034,7 @@ pattern FinanceDailyCheck() -> String {
     }
   }
 
-  if alerts == "" then { let alerts = "✅ No alerts: all invoices current, no verifications due, no tax deadlines within 7 days." }
+  if ct_eq(alerts, "") then { let alerts = "✅ No alerts: all invoices current, no verifications due, no tax deadlines within 7 days." }
 
   let _ = AuditLog("finance_daily", "finance", "overdue=" + to_string(length(overdue)) + " due_verify=" + to_string(length(due_verify)) + " tax_soon=" + to_string(length(tax_soon)))
   return alerts
@@ -1054,9 +1054,9 @@ pattern FinanceMonthlyReview() -> String {
   while i < total {
     let v = get(verifications, i)
     let outcome = get(v, "outcome")
-    if outcome == "verified" then { let verified_count = verified_count + 1.0 }
-    if outcome == "missed" then { let missed_count = missed_count + 1.0 }
-    if outcome == "partial" then { let partial_count = partial_count + 1.0 }
+    if ct_eq(outcome, "partial") then { let partial_count = partial_count + 1.0 }
+    if ct_eq(outcome, "missed") then { let missed_count = missed_count + 1.0 }
+    if ct_eq(outcome, "partial") then { let partial_count = partial_count + 1.0 }
     let i = i + 1.0
   }
 
@@ -1065,7 +1065,7 @@ pattern FinanceMonthlyReview() -> String {
   let avg_mape = "N/A"
   if length(mape_rows) > 0.0 then {
     let raw = to_float(to_string(json_get(get(mape_rows, 0.0), "avg_mape", "0")))
-    if to_string(raw) != "null" then { let avg_mape = to_string(raw) }
+    if ct_eq(to_string(raw), "null") == false then { let avg_mape = to_string(raw) }
   }
 
   // MAPE breakdown by type
