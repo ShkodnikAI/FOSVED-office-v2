@@ -5,6 +5,10 @@
 > POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
 > регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
 > POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
+> регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
+> POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
+> регенерация #784 ст.4b-2 (2026-12-01): секреты сняты с loopback-URL,
+> POST-тела моются redact-all, Tavily — шлюз :4000/tavily/search.
 > пересчёт 2026-11-19 (n728 B.2: +5 — NightTickAttempt*; n712-A.3: +1 — MemRecycleSlot, новый сток http_post), предыдущий 2026-11-14 (main `3489029` + наряд #720: +2 паттерна —
 > `AdminDeptSlotActive7d`, `N720KkFixture`; источники/стоки/потоки не изменились).
 > Гвард пересчёта: tests/test_n717_sec1.py C-серия — любое изменение паттернов
@@ -85,12 +89,12 @@
 | `ForgeReposDir` | dept/forge.mlog:18 | `FORGE_REPOS_DIR` | env |
 | `LZDailyDigest` | dept/lz.mlog:1353 | `OWNER_TELEGRAM_ID` | env |
 | `LZProvRecord` | dept/lz.mlog:697 | `METALOGOS_LLM_MODEL`, `METALOGOS_LLM_PROVIDER` | env_or |
-| `NightLzPhase` | app.mlog:1826 | `OWNER_TELEGRAM_ID` | env |
+| `NightLzPhase` | app.mlog:1827 | `OWNER_TELEGRAM_ID` | env |
 | `OnlinerWarmSlot` | dept/scheduler.mlog:491 | `SHOP_ENABLED` | env |
 | `OutboxFlush` | dept/scheduler.mlog:598 | `OWNER_TELEGRAM_ID` | env |
 | `OwnerTelegramId` | dept/utils.mlog:540 | `OWNER_TELEGRAM_ID` | env |
 | `RenderUrl` | dept/utils.mlog:536 | `RENDER_URL` | env_or |
-| `ReposAccessToken` | app.mlog:2134 | `CRON_SECRET` | env |
+| `ReposAccessToken` | app.mlog:2135 | `CRON_SECRET` | env |
 | `RequireInternalAuth` | app.mlog:857 | `INTERNAL_API_TOKEN` | env_or |
 | `RequireInternalAuth` | dogfood_staging.mlog:624 | `INTERNAL_API_TOKEN` | env_or |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | `TELEGRAM_BOT_TOKEN` | env |
@@ -102,7 +106,7 @@
 | `TavilyDailyBudget` | dept/utils.mlog:434 | `OSP_TAVILY_DAILY_BUDGET` | env_or |
 | `TavilyKey` | dept/utils.mlog:409 | `TAVILY_API_KEY` | env_or |
 | `TgToken` | dept/utils.mlog:402 | `TELEGRAM_BOT_TOKEN` | env |
-| `WebhookBody` | app.mlog:2921 | `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
+| `WebhookBody` | app.mlog:2922 | `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
 | `_RunInScratch` | dept/forge.mlog:1082 | `METALOGOS_EXEC_TIMEOUT_SECS` | env |
 | `_RunMemLimitKB` | dept/forge.mlog:985 | `FORGE_RUN_VLIMIT_KB` | env |
 
@@ -114,9 +118,9 @@
 
 | Паттерн | Файл:строка | Вид |
 |---|---|---|
-| `ReposAccessGuard` | app.mlog:2140 | query_param |
-| `ReposTaskPage` | app.mlog:2851 | query_param |
-| `WebhookBody` | app.mlog:2921 | json_body |
+| `ReposAccessGuard` | app.mlog:2141 | query_param |
+| `ReposTaskPage` | app.mlog:2852 | query_param |
+| `WebhookBody` | app.mlog:2922 | json_body |
 
 ### 2.4 Паттерны-стоки (98 уникальных имён)
 
@@ -141,9 +145,9 @@
 | `CallLLMResilient` | dogfood_staging.mlog:692 | http_post |
 | `CollectNewsSlot` | dept/scheduler.mlog:470 | http_get |
 | `CreateDefect` | dept/qa.mlog:396 | send_message |
-| `DetectDepartment` | app.mlog:1700 | http_post |
+| `DetectDepartment` | app.mlog:1701 | http_post |
 | `DetectDepartment` | dogfood_staging.mlog:1746 | http_post |
-| `DiagBridgesCheck` | app.mlog:1795 | http_get, http_post |
+| `DiagBridgesCheck` | app.mlog:1796 | http_get, http_post |
 | `ExpertGenerateChart` | dept/expert.mlog:642 | http_post |
 | `ForgeCreateRepo` | dept/forge.mlog:121 | http_post |
 | `ForgeGateSend` | dept/forge.mlog:1401 | http_post |
@@ -169,10 +173,10 @@
 | `MemRecycleSlot` | dept/scheduler.mlog:456 | http_post |
 | `MorningBrief` | dept/scheduler.mlog:132 | http_post |
 | `NaradSendButtons` | dept/narad.mlog:167 | http_post |
-| `NightLzPhase` | app.mlog:1826 | http_post |
-| `NightSlot` | app.mlog:1876 | http_post |
+| `NightLzPhase` | app.mlog:1827 | http_post |
+| `NightSlot` | app.mlog:1877 | http_post |
 | `NightSlot` | dogfood_staging.mlog:122 |  |
-| `NightTickCore` | app.mlog:6236 | respond |
+| `NightTickCore` | app.mlog:6237 | respond |
 | `NightTickSlot` | dept/scheduler.mlog:949 | http_get, http_post |
 | `NotifyDevHotfix` | dept/qa.mlog:1818 | send_message |
 | `OSPBenchFetchSet` | dept/osp.mlog:3127 | http_get |
@@ -193,7 +197,7 @@
 | `RenderCardPdfViaProxy` | dept/visual.mlog:1030 | http_post |
 | `RenderCardPngViaProxy` | dept/visual.mlog:1062 | http_post |
 | `RenderSvgPdfViaProxy` | dept/visual.mlog:1048 | http_post |
-| `ReposTaskPage` | app.mlog:2851 | respond |
+| `ReposTaskPage` | app.mlog:2852 | respond |
 | `ReviewQueueCard` |  dogfood_staging.mlog:504  | http_post |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | http_post |
 | `RouteAmbiguous` | dept/route_eval.mlog:99 | http_post |
@@ -226,7 +230,7 @@
 | `TavilySearch` | dept/utils.mlog:461 | http_post |
 | `UpdateConsensus` | app.mlog:1410 | write_file |
 | `UpdateConsensus` | dogfood_staging.mlog:1508 | write_file |
-| `WebhookBody` | app.mlog:2921 | http_get, http_post, respond, send_message, write_file |
+| `WebhookBody` | app.mlog:2922 | http_get, http_post, respond, send_message, write_file |
 | `YanaAutoMemorize` | dogfood_staging.mlog:2156 | http_post |
 | `YanaAutoMemorize` | dept/yana.mlog:511 | http_post |
 | `YanaCheckShop` | dogfood_staging.mlog:2208 | http_post |
@@ -239,7 +243,7 @@
 | `YanaWeather` | dogfood_staging.mlog:2113 | http_get |
 | `YanaWeather` | dept/yana.mlog:467 | http_get |
 | `_RunInScratch` | dept/forge.mlog:1082 | write_file |
-| `call_python` | app.mlog:1775 | http_post |
+| `call_python` | app.mlog:1776 | http_post |
 | `call_python` | dogfood_staging.mlog:2455 | http_post |
 
 ### 2.5 Прямые рёбра «источник → сток» (94; redact — эвристика той же строки)
@@ -251,7 +255,7 @@
 | `AdminProposals` | `AdminNightCycle` (dept/admin.mlog:473) | http_get | **нет** |
 | `OwnerTelegramId` |  dept/utils.mlog:540  | http_post | **нет** |
 | `AdminTour` | `AdminTour` (dept/admin.mlog:771) | http_get | **нет** |
-| `TavilyKey` | `DiagBridgesCheck` (app.mlog:1795) | http_get, http_post | да |
+| `TavilyKey` | `DiagBridgesCheck` (app.mlog:1796) | http_get, http_post | да |
 | `ForgeCreateRepo` | `ForgeCreateRepo` (dept/forge.mlog:121) | http_post | **нет** |
 | `ForgeReposDir` |  dept/forge.mlog:18  | http_post | **нет** |
 | `OwnerTelegramId` |  dept/utils.mlog:540  | http_post | **нет** |
@@ -286,12 +290,12 @@
 | `LZProvRecord` | `LZInflectionDetect` (dept/lz.mlog:900) | http_post | **нет** |
 | `OwnerTelegramId` |  dept/utils.mlog:540  | http_post | **нет** |
 | `OwnerTelegramId` |  dept/utils.mlog:540  | http_post | **нет** |
-| `NightLzPhase` | `NightLzPhase` (app.mlog:1826) | http_post | **нет** |
-| `NightLzPhase` |  app.mlog:1826  | http_post | **нет** |
+| `NightLzPhase` | `NightLzPhase` (app.mlog:1827) | http_post | **нет** |
+| `NightLzPhase` |  app.mlog:1827  | http_post | **нет** |
 | `OnlinerWarmSlot` | `OnlinerWarmSlot` (dept/scheduler.mlog:491) | http_post | **нет** |
 | `ArchiveChannelId` |  dept/utils.mlog:527  | http_post | **нет** |
 | `RenderUrl` | `PublishToArchive` (dept/utils.mlog:158) | http_post | **нет** |
-| `ReposTaskPage` | `ReposTaskPage` (app.mlog:2851) | respond | да |
+| `ReposTaskPage` | `ReposTaskPage` (app.mlog:2852) | respond | да |
 | `ReviewQueueCard` |  dogfood_staging.mlog:504  | http_post | **нет** |
 | `SendTelegramReply` |  dogfood_staging.mlog:454  | http_post | **нет** |
 | `ReviewQueueCard` | `ReviewQueueCard` (dogfood_staging.mlog:504) | http_post | **нет** |
@@ -310,28 +314,28 @@
 | `ShopTickSlot` | `ShopTickSlot` (dept/scheduler.mlog:479) | http_post | **нет** |
 | `TavilyCacheTtlMin` | `TavilySearch` (dept/utils.mlog:461) | http_post | **нет** |
 | `TavilyDailyBudget` | `TavilySearch` (dept/utils.mlog:461) | http_post | **нет** |
-| `AdminBuild` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `AdminProposals` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `AdminTour` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `CROAudit` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `DebriefDepartment` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `EveningSummary` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `GetRelevantIdeas` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleAdmin` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleFinance` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleKavalnya` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleLZ` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleMarketing` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleMiniAppAction` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleOSP` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `HandleVisual` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `LZAllScan` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `LZDeepResearcherProfile` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | **нет** |
-| `LZDeepScan` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | да |
+| `AdminBuild` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `AdminProposals` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `AdminTour` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `CROAudit` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `DebriefDepartment` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `EveningSummary` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `GetRelevantIdeas` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleAdmin` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleFinance` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleKavalnya` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleLZ` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleMarketing` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleMiniAppAction` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleOSP` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `HandleVisual` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `LZAllScan` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `LZDeepResearcherProfile` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
+| `LZDeepScan` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | **нет** |
 | `ReviewQueueCard` |  dogfood_staging.mlog:504  | http_get, http_post, respond, send_message, write_file | **нет** |
 | `SendTelegramReply` |  dogfood_staging.mlog:454  | http_get, http_post, respond, send_message, write_file | да |
 | `SendTyping` |  dogfood_staging.mlog:487  | http_get, http_post, respond, send_message, write_file | **нет** |
-| `WebhookBody` | `WebhookBody` (app.mlog:2921) | http_get, http_post, respond, send_message, write_file | да |
+| `WebhookBody` | `WebhookBody` (app.mlog:2922) | http_get, http_post, respond, send_message, write_file | да |
 | `SendTelegramReply` |  dogfood_staging.mlog:454  | http_post | **нет** |
 | `SendTelegramReply` |  dogfood_staging.mlog:454  | http_post | да |
 | `TavilyKey` | `YanaNewsFreshnessBlock` (dept/yana.mlog:212) | http_post | **нет** |
@@ -351,9 +355,9 @@
 | `SendTelegramReplyMDV2` | dogfood_staging.mlog:465 | env | http_post |
 | `SendTyping` | dogfood_staging.mlog:487 | env | http_post |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | env | http_post |
-| `NightLzPhase` | app.mlog:1826 | env | http_post |
-| `ReposTaskPage` | app.mlog:2851 | query_param | respond |
-| `WebhookBody` | app.mlog:2921 | env, json_body, llm | http_get, http_post, respond, send_message, write_file |
+| `NightLzPhase` | app.mlog:1827 | env | http_post |
+| `ReposTaskPage` | app.mlog:2852 | query_param | respond |
+| `WebhookBody` | app.mlog:2922 | env, json_body, llm | http_get, http_post, respond, send_message, write_file |
 | `AdminTour` | dept/admin.mlog:771 | llm | http_get |
 | `ForgeCreateRepo` | dept/forge.mlog:121 | env | http_post |
 | `_RunInScratch` | dept/forge.mlog:1082 | env | write_file |

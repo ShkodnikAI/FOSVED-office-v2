@@ -28,12 +28,24 @@ COPY requirements.txt /office/requirements.txt
 COPY requirements.lock /office/requirements.lock
 RUN pip3 install -r requirements.lock --break-system-packages
 
-# Metalogos v0.40.2 — прод-бинарь (линия
-# 0.25.0→0.27.0→0.27.1→0.28.0→0.29.0→0.30.0→0.33.1→0.33.2→0.34.0→0.34.1→0.38.0→0.38.1→0.38.3→0.39.0→0.40.1→0.40.2, ADR-0009/0012/0015/0017/0018/0189/0197/0203;
-# бинарь из официального релиза тега v0.40.2 (assets + SHA256SUMS), source commit 952eb93b,
-# sha256 артефакта f828a286589b9db525b470478e9a1d42a0f4411b588a09277161d6147c45a688 —
-# релиз-переход 29.11 (приказ владельца: «Тег v0.40.2 на 952eb93b + публикуй новый релиз»;
-# SHA256SUMS verified, хеш сверен повторным скачиванием артефакта). 0.40.2 — патч 0.40.1-линии:
+# Metalogos v0.41.0 — прод-бинарь (линия
+# 0.25.0→0.27.0→0.27.1→0.28.0→0.29.0→0.30.0→0.33.1→0.33.2→0.34.0→0.34.1→0.38.0→0.38.1→0.38.3→0.39.0→0.40.1→0.40.2→0.41.0, ADR-0009/0012/0015/0017/0018/0189/0197/0203/0225/0226;
+# бинарь из официального релиза тега v0.41.0 (assets + SHA256SUMS), source commit d60c341e,
+# sha256 артефакта 8cb6ec98ebce6e0df788dba9900726c95a936747381dba65ef8b69461d400ca5 —
+# релиз-переход 07.12 (директива владельца «Переходим на новый релиз»;
+# SHA256SUMS verified, хеш сверен повторным скачиванием артефакта). 0.41.0 — окно ZG-линии:
+# №806/B1 — redact-маски ("all") больше НЕ деклассифицируют untrusted-решения (теперь ct_eq
+# / hash_keyed / validate); №1032 — пользовательские метки + per-sink policy-матрица;
+# №1055/№1057 — query() в destructive-SQL дисциплине; №1033 — encrypt/decrypt несут метку
+# источника; BREAKING №865 (pg_exec/ws_broadcast/http_post_stream_open) офисный код НЕ
+# использует (проверено: 0 вхождений). Ценз офиса на 0.41.0: 317 содержательных (8 → 317:
+# +307 UNTRUSTED_DECISION — окно B1/№806; +2 UNTRUSTED_EGRESS — llm_verifier в
+# FullLegalPipeline/FullQAPipeline, на 0.40.2 не видимые; PII 5 + SINK 3 = артефакты #801
+# без изменений) — ребейзлайн BASELINE_app_mlog.txt + наряд #804.
+# Гейты №953 — прежний документированный --allow-unchecked (снятие — фикc-волна #784).
+# mlog check 0.41.0 локально: 0 parse errors, 2 pre-existing warnings (security_headers, csrf);
+# mlog test app.mlog --allow-unchecked: 290/290 passed (rc=0, гвард «❌» чист).
+# Предыдущий пин 0.40.2 — патч 0.40.1-линии:
 # №1018 — check --root применяет №802-подавление allow-комментариев ПО МОДУЛЮ (геометрия №897;
 # production-репро — АСС, fosved-acc #57 П.2: 21 UNCHECKED_RESULT → 0); url 2.5.9
 # (RUSTSEC-2026-0592, advisory после тега v0.40.1); без изменений языка/builtin/гейтов.
