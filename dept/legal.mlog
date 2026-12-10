@@ -1049,11 +1049,14 @@ pattern SaveToLegalArchive(shortTitle: String, fullResult: String, docType: Stri
 // For free-text queries: context → knowledge → risk map → route by intent → disclaimer → archive
 
 pattern FullLegalPipeline(query: String, chat_id: String, intent: String) -> String {
+  // 0.41.0 (B1/№806): intent — вывод LLM-детектора (untrusted); мойка у
+  // источника чистит обе оси; значения вида intent:* не маскируются
+  let intent = redact(intent, "all")
   let ctx = BuildLegalContext(query, chat_id)
   let parsed = parse_json(ctx)
   let jx = redact(to_string(json_get(parsed, "jurisdiction", "")), "all")
   let bf = redact(to_string(json_get(parsed, "businessForm", "")), "all")
-  let cpJx = json_get(parsed, "counterpartyJurisdiction", "")
+  let cpJx = redact(to_string(json_get(parsed, "counterpartyJurisdiction", "")), "all")
   let docType = json_get(parsed, "documentType", DT_ANALYSIS())
 
   // Hard rules gate
@@ -1075,7 +1078,7 @@ pattern FullLegalPipeline(query: String, chat_id: String, intent: String) -> Str
   // Step 1: Risk mapping (mandatory first step for all contract work)
   let riskMap = ""
   if intent == "intent:riskmap"  or  intent == "intent:nda"  or  intent == "intent:msa"  or  intent == "intent:general" then {
-    let riskMap = RiskMappingProtocol(query, jx, bf, cpJx, chat_id)
+    let riskMap = redact(RiskMappingProtocol(query, jx, bf, cpJx, chat_id), "all")
   }
 
   // Step 2: Route by intent
@@ -1084,7 +1087,9 @@ pattern FullLegalPipeline(query: String, chat_id: String, intent: String) -> Str
   if intent == "intent:redflag" then {
     // Red flag detection — analysis of incoming contract
     let position = "contractor"
-    if contains(lower(query), "заказчик") then { let position = "client" }
+    // 0.41.0 (B1/№806): решение — по мытому биндингу (в LLM уходит исходный текст)
+    let q_redflag = lower(redact(query, "all"))
+    if contains(q_redflag, "заказчик") then { let position = "client" }
     let result = RedFlagDetection(query, jx, bf, position, chat_id)
   }
   if intent == "intent:nda" then {

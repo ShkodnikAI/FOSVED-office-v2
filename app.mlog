@@ -1623,9 +1623,9 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   let context = BuildContext(dept, query, chat_id)
   // TEAM-2 #481: бриф коллег и правило ASK (A.3) + карта потребностей (A.2)
   let team_block = TeamAskBlock(dept)
-  if team_block != "" then { let context = context + "\n\n" + team_block }
+  if redact(team_block, "hash_only") != redact("", "hash_only") then { let context = context + "\n\n" + team_block }
   let auto_block = TeamAutoConsult(dept, query)
-  if auto_block != "" then { let context = context + "\n\n" + auto_block }
+  if redact(auto_block, "hash_only") != redact("", "hash_only") then { let context = context + "\n\n" + auto_block }
   let messages = json_encode([{role: "system", content: context}, {role: "user", content: query}])
   // FOIP-003.1: Log user message to session
   let _ = LogSessionEvent(chat_id, "user_message", dept, substring(query, 0.0, 2000.0), "", "0", "0")
@@ -1650,7 +1650,7 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   // Отдел не молчит и не отдаёт сырой «Error: …»: владелец получает причину,
   // в trace_log — строка status='error' (счётчик — в утренней сводке).
   let llm_error = redact(to_string(json_get(parsed, "error", "")), "all")
-  if llm_error != "" then {
+  if redact(llm_error, "hash_only") != redact("", "hash_only") then {
     let _ = db_execute("INSERT INTO trace_log (action,actor,dept,details,status) VALUES ('dept_fail','system',?,'all models failed: ' + ?,'error')", [dept, substring(llm_error, 0.0, 120.0)])
     return "Отдел " + dept + " не ответил: LLM недоступен (" + llm_error + "). Повтори запрос позже."
   }
@@ -1681,12 +1681,14 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   }
   let final_reply = reply + footer
   // TEAM-2 #481 A.5: источники — консультации по карте потребностей
-  if auto_block != "" then { let final_reply = final_reply + TeamFooterFromBlock(auto_block) }
+  if redact(auto_block, "hash_only") != redact("", "hash_only") then { let final_reply = final_reply + TeamFooterFromBlock(auto_block) }
   // B3 #640: шов карточки — хвост ```card``` → CardSave/bare/fail (D4);
   // kill-switch card_seam_enabled (нет ключа = off, ответ не меняется);
   // при OK/FAIL владельцу уходит ответ без машиночитаемого хвоста
   let seam = TryVal(try CardSeamVerdict(dept, final_reply, 0.0))
-  if starts_with(seam, "OK|") or starts_with(seam, "FAIL|") then { let final_reply = CardTailStrip(final_reply) }
+  // 0.41.0 (B1/№806): решение по seam — через мытый биндинг-пробу
+  let seam_probe = redact(seam, "all")
+  if starts_with(seam_probe, "OK|") or starts_with(seam_probe, "FAIL|") then { let final_reply = CardTailStrip(final_reply) }
   let _ = RecordAssistantMessage(chat_id, dept, final_reply)
   // №603: слой 2 — вспомогательные логи не должны рвать ответ отдела
   let _ = TryVal(try YanaAutoMemorize(query, reply, chat_id))
@@ -5664,6 +5666,9 @@ return respond("200 ok") }
 // C.2: пустой ответ отдела больше не глотается — владелец получает громкое
 // сообщение и AuditLog("delegate_empty", …) (F4).
 pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) -> String {
+  // 0.41.0 (B1/№806): ответ Яны — untrusted (LLM); мойка у источника чистит
+  // обе оси — все решения по delegate_dept/is_dept ниже идут по мытому значению
+  let reply = redact(reply, "all")
   let osp_list = ["osp", "lz", "expert", "marketing", "finance", "legal", "dev", "design", "qa", "visual", "engineering", "kavalnya"]
   let mut is_dept = 0.0
   each d in osp_list {
@@ -5673,7 +5678,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
   if is_dept == 1.0 then {
     let delegate_dept = reply
     if delegate_dept == "osp" then {
-      let del_reply = HandleDeptQuery("osp", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("osp", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5683,7 +5688,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "lz" then {
-      let del_reply = HandleDeptQuery("lz", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("lz", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5693,7 +5698,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "expert" then {
-      let del_reply = HandleDeptQuery("expert", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("expert", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5703,7 +5708,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "marketing" then {
-      let del_reply = HandleDeptQuery("marketing", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("marketing", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5713,7 +5718,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "finance" then {
-      let del_reply = HandleDeptQuery("finance", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("finance", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5723,7 +5728,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "legal" then {
-      let del_reply = HandleDeptQuery("legal", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("legal", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5733,7 +5738,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "dev" then {
-      let del_reply = HandleDeptQuery("dev", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("dev", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5750,7 +5755,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
           let _ = SendVoiceReply(chat_id, err, delegate_dept)
         }
       } else {
-        let del_reply = HandleDeptQuery("design", query, chat_id)
+        let del_reply = redact(HandleDeptQuery("design", query, chat_id), "all")
         if del_reply == "" then {
           let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
           let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5761,7 +5766,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "qa" then {
-      let del_reply = HandleDeptQuery("qa", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("qa", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5778,7 +5783,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
           let _ = SendVoiceReply(chat_id, err, delegate_dept)
         }
       } else {
-        let del_reply = HandleDeptQuery("visual", query, chat_id)
+        let del_reply = redact(HandleDeptQuery("visual", query, chat_id), "all")
         if del_reply == "" then {
           let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
           let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5789,7 +5794,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "engineering" then {
-      let del_reply = HandleDeptQuery("engineering", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("engineering", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5799,7 +5804,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "kavalnya" then {
-      let del_reply = HandleDeptQuery("kavalnya", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("kavalnya", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")

@@ -232,10 +232,10 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
   if deep == true then { let max_searches = ExpertDeepSearchMax() }
 
   // B.1 профессия
-  let profession_line = ExpertDetectProfession(query)
+  let profession_line = redact(ExpertDetectProfession(query), "all")
 
   // B.2 шкурка (или черновик)
-  let skin_block = ExpertPickSkin(query, profession_line)
+  let skin_block = redact(ExpertPickSkin(query, profession_line), "all")
 
   // B.3 план поиска
   let plan = ExpertSearchPlan(query, profession_line, skin_block)
@@ -245,27 +245,29 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
   // Гейт: надета шкурка auto (triggers EXP-1) ИЛИ автомобильная тема по
   // гейту #336 (ExpertIsAutomotiveTopic) / маркам. contains() в mlog
   // регистрозависим — иглы только в нижнем регистре, по lower(...).
-  let t_q = lower(query)
-  let auto_on = contains(skin_block, "Шкурка надета (auto)") or ExpertIsAutomotiveTopic(query) == true or contains(lower(profession_line), "авто") or contains(t_q, "toyota") or contains(t_q, "bmw") or contains(t_q, "mercedes") or contains(t_q, "volkswagen") or contains(t_q, "hyundai") or contains(t_q, "kia")
+  let t_q = lower(redact(query, "all"))
+  let auto_on = contains(redact(skin_block, "all"), "Шкурка надета (auto)") or ExpertIsAutomotiveTopic(query) == true or contains(lower(redact(profession_line, "all")), "авто") or contains(t_q, "toyota") or contains(t_q, "bmw") or contains(t_q, "mercedes") or contains(t_q, "volkswagen") or contains(t_q, "hyundai") or contains(t_q, "kia")
   let auto_tools = ""
   if auto_on then {
-    let listings = ExpertAvByListings(query)
-    if listings != "" then {
+    let listings = redact(ExpertAvByListings(query), "all")
+    if redact(listings, "all") != "" then {
       let auto_tools = auto_tools + "\n\n=== Инструменты шкурки: живые объявления av.by (вставить в раздел «Цифры») ===\n" + listings
     }
-    let rv = ExpertResidualValueData(query, chat_id)
-    if rv != "" then {
+    let rv = redact(ExpertResidualValueData(query, chat_id), "all")
+    if redact(rv, "all") != "" then {
       let auto_tools = auto_tools + "\n\n=== Инструменты шкурки: остаточная стоимость — справочные кривые внутренней базы, НЕ живые данные (вставить в раздел «Цифры» с этой пометкой) ===\n" + rv
     }
   }
 
+  // 0.41.0 (B1/№806): решение по auto_tools — через мытый биндинг-пробу
+  let auto_tools_probe = redact(auto_tools, "all")
   // B.4 поиск кругами (полные тексты результатов до бюджета контекста)
   let live = ExpertSearchCircles(query, plan, max_searches, chat_id, deep)
   let live_section = ""
   if length(redact(live, "all")) > 0.0 then {
     let live_section = "\n\n=== Live Search (кругами, до " + to_string(to_int(max_searches)) + " поисков) ===\n" + live + auto_tools
   } else {
-    let live_section = "\n\n=== Live Search ===\n(свежих данных живой поиск не дал" + (if contains(auto_tools, "===") then ", но инструменты шкурки дали данные ниже" else " — оценки текущего состояния мира давай только с явной пометкой об отсутствии свежих данных)") + auto_tools
+    let live_section = "\n\n=== Live Search ===\n(свежих данных живой поиск не дал" + (if contains(auto_tools_probe, "===") then ", но инструменты шкурки дали данные ниже" else " — оценки текущего состояния мира давай только с явной пометкой об отсутствии свежих данных)") + auto_tools
   }
 
   // Контекст отдела — общий сборщик BuildExpertContext (как до EXP-2):
@@ -275,12 +277,14 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
 
   // B.5 черновик по шаблону EXP-1 (9 разделов)
   let template_md = SkillFileRead("library/expert_report_template.md")
-  if ct_eq(to_string(template_md), "()") or length(to_string(template_md)) < 100.0 then { let template_md = "" }
+  // 0.41.0 (B1/№806): решение по шаблону — через мытый биндинг
+  let template_md_probe = redact(to_string(template_md), "all")
+  if ct_eq(template_md_probe, "()") or length(template_md_probe) < 100.0 then { let template_md = "" }
   let draft_sys = "Ты — Эксперт, профессионал мирового уровня. Составь черновик отчёта СТРОГО по шаблону (9 разделов, фиксированный порядок). Первая строка отчёта — «Надеваю: <профессия и специализация>» из блока «Профессия»; если модель-определитель не ответила — честно «Надеваю: профессию определить не удалось, разбор широким профилем».\n\n=== ШАБЛОН ===\n" + template_md + "\n\n=== КОНТЕКСТ ОТДЕЛА (профиль и корректировки обязательны) ===\n" + context
   let materials = skin_block + live_section
   let draft_user = "Запрос владельца: " + query + "\n\nПрофессия: " + profession_line + "\n\n" + materials
   let draft = redact(to_string(TryVal(try call_llm(draft_sys, draft_user))), "all")
-  if to_string(draft) == "()" then { return "Разбор недоступен: провайдеры модели не ответили (поиск выполнен, результаты сохранены в этом сообщении чата).\n\n" + ExpertSourcesFooter(live_section) }
+  if ct_eq(to_string(draft), "()") then { return "Разбор недоступен: провайдеры модели не ответили (поиск выполнен, результаты сохранены в этом сообщении чата).\n\n" + ExpertSourcesFooter(live_section) }
   let reply = to_string(draft)
 
   // B.6 разбор «конкурирующим профессионалом» — сильная модель из реестра
@@ -290,7 +294,7 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
     let rival_parsed = TryVal(try parse_json(to_string(rival)))
     let rival_ok = to_string(json_get(rival_parsed, "ok", "0"))
     if ct_eq(rival_ok, "1") then {
-      let notes = to_string(json_get(rival_parsed, "notes", ""))
+      let notes = redact(to_string(json_get(rival_parsed, "notes", "")), "all")
       if length(notes) > 5.0 then {
         // финальная сборка: черновик + правки конкурирующего профессионала;
         // вычеркнутое не возвращается
@@ -298,7 +302,7 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
         let final_sys = "Ты — Эксперт. Твой черновик разобрал конкурирующий профессионал (сильная модель" + (if rival_model != "" then " " + rival_model else "") + "). Примени правки: утверждения без механизма/источника — убрать или дополнить; общие фразы — конкретизировать; пропущенные известные отказы — добавить в «Отрицательные нюансы» по форме. Вычеркнутое НЕ возвращать. Структуру 9 разделов сохранить."
         let final_user = "Черновик:\n" + reply + "\n\n=== Правки конкурирующего профессионала ===\n" + notes
         let final_r = redact(to_string(TryVal(try call_llm(final_sys, final_user))), "all")
-        if to_string(final_r) != "()" and length(to_string(final_r)) > 200.0 then {
+        if ct_eq(final_r, "()") == false and length(final_r) > 200.0 then {
           let reply = to_string(final_r)
           let _ = AuditLog("expert_rival_applied", dept, "model=" + rival_model)
         }
@@ -312,10 +316,11 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
   }
 
   // Вербификатор: критерий — глубина, механизм, источники негативных нюансов
-  if length(query) > 80.0 then {
-    let ev_resp = TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, reply, "Depth: Professional-world-level depth? Mechanism: Every nuance has a why? Sources: Negative nuances sourced or marked as practitioner experience?"]), "all")))
+  let query_probe = redact(query, "all")
+  if length(query_probe) > 80.0 then {
+    let ev_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, reply, "Depth: Professional-world-level depth? Mechanism: Every nuance has a why? Sources: Negative nuances sourced or marked as practitioner experience?"]), "all")))), "all")
     let mut ev_score = 0.5
-    if ct_eq(to_string(ev_resp), "()") == false and contains(to_string(ev_resp), "error") == false then {
+    if ct_eq(ev_resp, "()") == false and contains(ev_resp, "error") == false then {
       let ev_parsed = TryVal(try parse_json(ev_resp))
       let ev_score = to_float(TryVal(try json_get(ev_parsed, "result", "0.5")))
       let _ = AuditLog("expert_verify_score", dept, "score=" + to_string(ev_score) + " query=" + substring(query, 0.0, 60.0))
