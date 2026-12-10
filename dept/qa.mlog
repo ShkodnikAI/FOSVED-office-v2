@@ -1672,7 +1672,7 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
   // Step 1: Test strategy (Tier 1 — mandatory first step)
   let mut strategy = ""
   if ct_eq(intent, "intent:strategy") or ct_eq(intent, "intent:general") or ct_eq(intent, "intent:failure-modes") then {
-    let strategy = TestStrategyDesign("project", testType, query, chat_id)
+    let strategy = redact(TestStrategyDesign("project", testType, query, chat_id), "all")
     // Rule 2: Strategy must have failure modes
     let r2 = EnforceRule2_FailureModesRequired(strategy, "from_strategy")
     if ct_eq(r2, "PASS") == false then {
@@ -1773,9 +1773,9 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
 
   // Step 2.5: LLM-Verifier probabilistic gate — score QA output quality
   // Non-blocking: logs score, adds warning if quality is critically low
-  let qv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, result, "Testing rigor: Are test cases specific and repeatable? Coverage: Are critical paths covered? Discipline: Do recommendations follow QA hard rules?"])))
+  let qv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, result, "Testing rigor: Are test cases specific and repeatable? Coverage: Are critical paths covered? Discipline: Do recommendations follow QA hard rules?"]))), "all"))
   let mut qv_score = 0.5
-  if ct_eq(to_string(qv_resp), "()") == false and contains(to_string(qv_resp), "error") == false then {
+  if ct_eq(qv_resp, "()") == false and contains(qv_resp, "error") == false then {
     let qv_parsed = TryVal(try parse_json(qv_resp))
     let qv_score = to_float(TryVal(try json_get(qv_parsed, "result", "0.5")))
     let _ = AuditLog("qa_verify_score", QA_DEPT(), "score=" + to_string(qv_score) + " intent=" + intent)
@@ -1789,7 +1789,9 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
   let withDisclaimer = QaApplyDisclaimer(result)
 
   // Step 4: Safety check — never output without disclaimer
-  if contains(withDisclaimer, "генерируются проектным ассистентом") == false then {
+  // 0.41.0 (B1/№806): решение по дисклеймеру — через мытый биндинг-пробу
+  let disclaimer_probe = redact(withDisclaimer, "all")
+  if contains(disclaimer_probe, "генерируются проектным ассистентом") == false then {
     return "⚠ ВНУТРЕННЯЯ ОШИБКА: disclaimer не применён. Результат заблокирован."
   }
 
@@ -1801,7 +1803,8 @@ pattern FullQAPipeline(query: String, chat_id: String, intent: String) -> String
   // #679 A.1: шов карточки на ответе QA — как в dept/finance на #670; при OK/FAIL
   // владельцу уходит ответ без машиночитаемого хвоста, OFF/BARE — без изменений
   let seam = TryVal(try CardSeamVerdict("qa", reply, 0.0))
-  if starts_with(seam, "OK|") or starts_with(seam, "FAIL|") then {
+  let seam_probe = redact(seam, "all")
+  if starts_with(seam_probe, "OK|") or starts_with(seam_probe, "FAIL|") then {
     // strip под try — портируемость модуля: в замыкании без dept/card
     // шов fail-closed в OFF, ветка не выполняется
     let stripped = TryVal(try CardTailStrip(reply))
