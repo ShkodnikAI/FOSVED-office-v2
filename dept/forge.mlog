@@ -261,11 +261,13 @@ pattern ForgeWriteFiles(name: String, files_json: String, message: String, autho
 
   // 1. РУБЕЖ ПРОВЕРОК — до коммита, без права обхода (git-история вечная)
   let gate = ForgeCheckPipeline(name, files_json)
-  if starts_with(gate, "ОТКАЗ") then { return gate }
+  // 0.41.0 (B1/№806): решения по gate — через мытый биндинг-пробу
+  let gate_probe = redact(gate, "all")
+  if starts_with(gate_probe, "ОТКАЗ") then { return gate }
   // FO-036: автоправка шага (docs/lint autopilot) — mutated files возвращаются
   // конвейером с префиксом FILES:; запись продолжает уже с ними (состав шагов
   // живёт в конвейере, ForgeWriteFiles знает только контракт шва)
-  if starts_with(gate, "FILES:") then {
+  if starts_with(gate_probe, "FILES:") then {
     let files_json = substring(gate, 6.0, length(gate))
     let files = parse_json(files_json)
     if ct_eq(to_string(files), "()") then { return "ОТКАЗ: mutated files_json не разбирается" }
@@ -885,7 +887,7 @@ pattern ForgeCheckPipeline(name: String, files_json: String) -> String {
 
   // Контекст задачи: проект репозитория → активная задача (in_progress / awaiting_owner)
   let proj_rows = query("SELECT project_slug FROM forge_repos WHERE name = ? LIMIT 1", [name])
-  if length(proj_rows) < 1.0 then { return "ОТКАЗ: репозиторий " + name + " не найден" }
+  if redact(to_string(proj_rows), "hash_only") == redact("()", "hash_only") or length(proj_rows) < 1.0 then { return "ОТКАЗ: репозиторий " + name + " не найден" }
   let project_slug = redact(to_string(json_get(get(proj_rows, 0), "project_slug", "")), "all")
   // Сбой схемы FO-036 (старая БД/тест-харнесс FO-035) → минимальный рубеж,
   // не падаем: конвейер деградирует до шага «Секреты» с предупреждением
@@ -896,9 +898,10 @@ pattern ForgeCheckPipeline(name: String, files_json: String) -> String {
   }
 
   // Вне задачи — минимальный рубеж FO-035 (секреты), сохраняем поведение
-  if length(task_rows) < 1.0 then {
+  if redact(to_string(task_rows), "hash_only") == redact("()", "hash_only") or length(task_rows) < 1.0 then {
     let secret_gate = ForgeStepSecrets(files_json)
-    if starts_with(secret_gate, "ОТКАЗ") then {
+    let secret_gate_probe = redact(secret_gate, "all")
+    if starts_with(secret_gate_probe, "ОТКАЗ") then {
       let _ = AuditLog("forge_pipeline_reject", "dev", "repo=" + name + " step=Секреты")
       return "ОТКАЗ рубежа ForgeCheckPipeline (шаг «Секреты»): " + substring(secret_gate, 6.0, length(secret_gate))
     }
@@ -1816,16 +1819,20 @@ pattern ForgeAutoRunIfTests(project_slug: String, repo_name: String, stage_id: S
   let repo_name = redact(repo_name, "all")
   let stage_id = redact(stage_id, "all")
   let files = ForgeRunScript("git -C \"" + ForgeReposDir() + "/forge/repos/" + repo_name + ".git\" ls-tree -r --name-only HEAD 2>/dev/null")
-  let listing = files.output
+  // 0.41.0 (B1/№806): решения по exec-выходам — через мытые биндинг-пробы
+  // (в git-команды ниже уходит исходный текст — sha маскировать нельзя)
+  let listing = redact(files.output, "all")
   if (contains(listing, "test_") and contains(listing, ".py")) then {
     let r = ForgeRun(project_slug, repo_name, "python3 -m pytest", stage_id, "")
-    if starts_with(r, "EXIT:0") then { return "Автопрогон pytest: PASS\n" + substring(r, 0.0, 400.0) }
-    if starts_with(r, "EXIT:") then { return "Автопрогон pytest: FAIL\n" + substring(r, 0.0, 600.0) }
+    let r_exit = redact(r, "all")
+    if starts_with(r_exit, "EXIT:0") then { return "Автопрогон pytest: PASS\n" + substring(r, 0.0, 400.0) }
+    if starts_with(r_exit, "EXIT:") then { return "Автопрогон pytest: FAIL\n" + substring(r, 0.0, 600.0) }
     return r
   }
   if contains(listing, "package.json") then {
     let r2 = ForgeRun(project_slug, repo_name, "npm test", stage_id, "")
-    if starts_with(r2, "EXIT:") then { return "Автопрогон npm test:\n" + substring(r2, 0.0, 500.0) }
+    let r2_exit = redact(r2, "all")
+    if starts_with(r2_exit, "EXIT:") then { return "Автопрогон npm test:\n" + substring(r2, 0.0, 500.0) }
     return r2
   }
   return "Автопрогон пропущен: тестов в репозитории нет"
