@@ -189,9 +189,10 @@ def test_mutation_health_kv_back_to_phase7():
 
 
 def test_mutation_dead_let_fallback_returned():
+    # 0.41.0 (B1/№806): якорь — ct_eq-форма admin.mlog (равенство на untrusted)
     m = ADMIN.replace(
-        'if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }\n  let reply = to_string(llm_result)',
-        'if to_string(llm_result) == "()" then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }\n  if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }\n  let reply = to_string(llm_result)',
+        'if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }\n  let reply = to_string(llm_result)',
+        'if ct_eq(to_string(llm_result), "()") then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }\n  if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }\n  let reply = to_string(llm_result)',
         1)
     assert m != ADMIN, "мутация не применилась"
     assert any("A.4" in x for x in _violations(m)), "мутация мёртвого let-фолбэка не поймана"

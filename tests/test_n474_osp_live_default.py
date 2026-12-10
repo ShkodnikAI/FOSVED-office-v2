@@ -108,21 +108,24 @@ def test_tavily_cache_cleanup_in_python_collector():
 
 
 def test_budget_cause_honest_in_all_four_callers():
+    # 0.41.0 (B1/№806): Tavily-ответ — untrusted, равенство — ct_eq-гвардом
+    # (базовая == флагается цензом; якорь перевязан к канонической форме,
+    # прецедент 1addfb0)
     # ОСП live search
     live = _pattern_body(OSP_MLOG, "OSPLiveSearchBlock")
-    assert 'if response == "(budget)"' in live
+    assert 'if ct_eq(response, "(budget)") then' in live
     assert "дневной бюджет Tavily исчерпан" in live
     # ОСП market-фолбэк
     market = _pattern_body(OSP_MLOG, "OSPMarketDataBlock")
-    assert 'if response == "(budget)"' in market
+    assert 'if ct_eq(response, "(budget)") then' in market
     assert "дневной бюджет Tavily исчерпан" in market
     # Эксперт
     expert = _pattern_body(EXPERT_MLOG, "ExpertTavilySearch")
-    assert 'if response == "(budget)"' in expert
+    assert 'if ct_eq(response, "(budget)") then' in expert
     assert "дневной бюджет Tavily исчерпан" in expert
     # ЛЗ
     lz = _pattern_body(LZ_MLOG, "LZTavilySearch")
-    assert 'if response == "(budget)"' in lz
+    assert 'if ct_eq(response, "(budget)") then' in lz
     assert "дневной бюджет Tavily исчерпан" in lz
 
 
