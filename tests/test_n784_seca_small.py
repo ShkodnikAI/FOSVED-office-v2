@@ -213,8 +213,11 @@ class BaselineTightened(unittest.TestCase):
             "BACKEND_LICENSE_DISTRIBUTION",
         ):
             self.assertEqual(self._fam(name), 0, f"{name} должен быть 0 в эталоне")
-        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 118,
-                         "UNTRUSTED_DECISION = 118 после ст.1+ст.2 #804")
+        # ст.2-продолжение #804, волна 4 (12.12): UD 118 -> 0 — источниковая
+        # мойка ForgeRunScript + верификаторы + Handle*-входы + деп-батч +
+        # бисекционный финал (13 находок до строки)
+        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 0,
+                         "UNTRUSTED_DECISION = 0 после волны 4 #804")
 
     def test_total_matches_family_sum(self):
         fams = [
@@ -238,13 +241,14 @@ class BaselineTightened(unittest.TestCase):
         # деклассифицируют untrusted-решения (+307 UNTRUSTED_DECISION),
         # +2 llm_verifier-egress (ранее за окном). Ребейзлайн
         # BASELINE_app_mlog.txt + наряд #804 (фикc-волна 0.41.x).
-        self.assertEqual(total, 128, "TOTAL = 128 после ст.1+ст.2 #804 (0.41.0)")
+        # волна 4 #804 (12.12): UD 118->0, UE 2->0; остаток 8 = PII 5 +
+        # SINK 3 (артефакты #801, ст.3-оценка: №1032 статику не чистит)
+        self.assertEqual(total, 8, "TOTAL = 8 после волны 4 #804 (0.41.0)")
 
     def test_untrusted_egress_tightened(self):
-        # ст.4b-3: 6 -> 0; окно 0.41.0: 0 -> 2 — llm_verifier в
-        # FullLegalPipeline/FullQAPipeline (ранее за окном видимости);
-        # фикс-волна 0.41.x (рецепт: redact-all на param2, как HandleDesign)
-        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 2)
+        # ст.4b-3: 6 -> 0; окно 0.41.0: 0 -> 2 (llm_verifier-egress);
+        # волна 4 #804 (12.12): 2 -> 0 — qa seam-мосты (probe-форма волны 1)
+        self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 0)
 
     def test_pii_egress_artifact_class(self):
         # ст.4b-2 (#784): PII 38 -> 5 — весь функциональный сток вымыт;
@@ -258,8 +262,8 @@ class BaselineTightened(unittest.TestCase):
     def test_sink_clearance(self):
         # без изменений через все окна: 3 = InitDB-класс (артефакт #801)
         self.assertEqual(self._fam("SINK_CLEARANCE"), 3)
-        # окно 0.41.0 (B1/№806): после ст.1+ст.2 #804 — остаток волны
-        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 118)
+        # волна 4 #804 (12.12): UD 118 -> 0 — serve-гейт №523 GREEN
+        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 0)
 
 
 class SharedSinkSanitize(unittest.TestCase):
