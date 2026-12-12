@@ -5228,7 +5228,9 @@ pattern WebhookBody() -> String {
       // ```card — если модель открыла этим забором ВЕСЬ ответ, strip возвращал
       // "" и владелец получал «ОСП: не удалось получить ответ». Пустой strip
       // не применяем: доходит полный ответ (с забором — лучше, чем ничего).
-      if starts_with(seam, "OK|") or starts_with(seam, "FAIL|") then {
+      // 0.41.0 (B1/№806): решение по seam — через мытый биндинг-пробу
+      let seam_probe = redact(to_string(seam), "all")
+      if starts_with(seam_probe, "OK|") or starts_with(seam_probe, "FAIL|") then {
         let stripped = redact(CardTailStrip(to_string(reply)), "all")
         if stripped != "" then { reply = stripped }
       }
@@ -5437,7 +5439,9 @@ return respond("200 ok") }
       // ```card — если модель открыла этим забором ВЕСЬ ответ, strip возвращал
       // "" и владелец получал «ОСП: не удалось получить ответ». Пустой strip
       // не применяем: доходит полный ответ (с забором — лучше, чем ничего).
-      if starts_with(seam, "OK|") or starts_with(seam, "FAIL|") then {
+      // 0.41.0 (B1/№806): решение по seam — через мытый биндинг-пробу
+      let seam_probe = redact(to_string(seam), "all")
+      if starts_with(seam_probe, "OK|") or starts_with(seam_probe, "FAIL|") then {
         let stripped = redact(CardTailStrip(to_string(reply)), "all")
         if stripped != "" then { reply = stripped }
       }
@@ -6133,9 +6137,10 @@ pattern KKAnswerOne(qid: Float, dept: String, text: String, kind: String) -> Str
 pattern KKAskForDept(dept: String) -> String {
   let budget = KKBudgetOk(KKCallCost())
   if starts_with(budget, "FAIL") then { return dept + ": пропуск — " + substring(budget, 6.0, length(budget)) }
-  let news = KKGenNews(dept)
-  if to_string(news) == "()" then { return dept + ": пропуск — поиск недоступен" }
-  if to_string(news) == "(budget)" then { return dept + ": пропуск — лимит Tavily" }
+  // 0.41.0 (B1/№806): news-генерация — untrusted; мойка биндинга у источника
+  let news = redact(to_string(KKGenNews(dept)), "all")
+  if news == "()" then { return dept + ": пропуск — поиск недоступен" }
+  if news == "(budget)" then { return dept + ": пропуск — лимит Tavily" }
   let mut t30 = 0.0
   if KKIsMonday() == "yes" then { let t30 = 1.0 }
   // №711 A.3: план дня — по БД (kk_questions за текущие сутки UTC), не по

@@ -220,11 +220,12 @@ pattern SendReport(reply: String, dept: String, query: String, confidence: Strin
   }
   let reply = reply + trunc_note
   if dept == "yana" or dept == "admin" then {
-    let mdv2_res = SendTelegramReplyMDV2(chat_id, reply)
+    // 0.41.0 (B1/№806): MDV2-результат — untrusted; мойка биндинга + ct_eq
+    let mdv2_res = redact(to_string(SendTelegramReplyMDV2(chat_id, reply)), "all")
     // №603 (слой 3): отказ Telegram не должен рвать отправку отчёта (№587 A.2 — best-effort)
     let mdv2_mid = "0"
-    if to_string(mdv2_res) != "()" then { let mdv2_mid = to_string(json_get(parse_json(to_string(mdv2_res)), "result.message_id", "0")) }
-    if mdv2_mid != "0" then {
+    if ct_eq(mdv2_res, "()") == false then { let mdv2_mid = to_string(json_get(parse_json(mdv2_res), "result.message_id", "0")) }
+    if ct_eq(mdv2_mid, "0") == false then {
       let _ = AttachRatingRow(chat_id, mdv2_mid, dept, "reply", "")
     }
     return reply
@@ -248,9 +249,10 @@ pattern SendReport(reply: String, dept: String, query: String, confidence: Strin
     let mut meta = "<div class=\"report-meta\"><span>ID: " + doc_id + "</span>"
     let meta = meta + "<span>" + date_str + "</span>"
     let meta = meta + "<span>Confidence: " + confidence + "/4</span>"
-    let model_info = to_string(kv_get("last_model_" + dept))
+    // 0.41.0 (B1/№806): kv-мета — untrusted; мойка биндингов
+    let model_info = redact(to_string(kv_get("last_model_" + dept)), "all")
     if model_info == "" then { let model_info = "не определена" }
-    let tokens_info = to_string(kv_get("last_tokens_" + dept))
+    let tokens_info = redact(to_string(kv_get("last_tokens_" + dept)), "all")
     if tokens_info == "" then { let tokens_info = "?" }
     let meta = meta + "<span>Модель: " + model_info + "</span>"
     let meta = meta + "<span>Токены: " + tokens_info + "</span></div>"
@@ -283,8 +285,8 @@ pattern SendReport(reply: String, dept: String, query: String, confidence: Strin
     if dept == "admin" then { let dept_title = "Админ" }
     let short_with_dept = dept_title + "\n\n" + short
     let _ = AuditLog("miniapp_dispatch", dept, "doc=" + doc_id)
-    let delivery = kv_get("report_delivery")
-    if delivery != "file" then {
+    let delivery = redact(kv_get("report_delivery"), "all")
+    if ct_eq(delivery, "file") == false then {
       let render_url = RenderUrl()
       let miniapp_url = render_url + "/miniapp/" + doc_id
       let token = TgToken()
@@ -294,15 +296,17 @@ pattern SendReport(reply: String, dept: String, query: String, confidence: Strin
       // #784 SEC-A ст.2б: file-ветка — поля моются до стока (ценз 0.40.x;
       // пробы: doc_id/chat_id-числа не маскируются, caption не искажается)
       let file_body = json_encode({doc_id: redact(doc_id, "all"), chat_id: redact(chat_id, "all"), caption: redact(short_with_dept, "all")})
-      let file_res = TryVal(try http_post("http://127.0.0.1:4000/tg-send-report-file", file_body, "application/json"))
-      if ct_eq(to_string(file_res), "()") then {
+      // 0.41.0 (B1/№806): file-шлюз (loopback) — untrusted; мойка биндинга
+      let file_res = redact(to_string(TryVal(try http_post("http://127.0.0.1:4000/tg-send-report-file", file_body, "application/json"))), "all")
+      if ct_eq(file_res, "()") then {
         let _ = SendTelegramReply(chat_id, short_with_dept)
       }
     }
 
     // AUTO-ARCHIVE: publish to archive channel if enabled
-    let auto_archive = TryVal(try kv_get("auto_archive"))
-    if to_string(auto_archive) == "true" then {
+    // 0.41.0 (B1/№806): kv-флаг — untrusted; мойка биндинга
+    let auto_archive = redact(to_string(TryVal(try kv_get("auto_archive"))), "all")
+    if auto_archive == "true" then {
       let _ = PublishToArchive(doc_id, dept, query, reply)
     }
 

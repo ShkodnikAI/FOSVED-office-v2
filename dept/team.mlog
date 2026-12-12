@@ -260,8 +260,9 @@ pattern TeamConsult(from_dept: String, to_dept: String, skill: String, question:
     let _ = try AuditLog("team_consult", from_dept, "status=refused reason=depth to=" + to_dept + " skill=" + skill)
     return "(консультация отклонена: глубина 1 исчерпана — консультируемый не консультирует дальше)"
   }
-  let cached = TeamCacheLookup(to_dept, skill, question)
-  if cached != "" then {
+  // 0.41.0 (B1/№806): кэш-lookup (kv) — untrusted; мойка биндинга у источника
+  let cached = redact(TeamCacheLookup(to_dept, skill, question), "all")
+  if ct_eq(cached, "") == false then {
     let _ = try AuditLog("team_consult", from_dept, "status=cache_hit to=" + to_dept + " skill=" + skill)
     return cached
   }
@@ -285,7 +286,8 @@ pattern TeamConsult(from_dept: String, to_dept: String, skill: String, question:
   }
   let _ = TeamQuietBegin(from_dept, to_dept, skill)
   let _ = TeamStackBegin(from_dept, to_dept, skill)
-  let body = TeamRunSkill(to_dept, skill, question)
+  // 0.41.0 (B1/№806): результат навыка коллеги — untrusted; мойка биндинга
+  let body = redact(TeamRunSkill(to_dept, skill, question), "all")
   let _ = TeamStackEnd()
   let _ = TeamQuietEnd()
   if body == "" then {
@@ -430,9 +432,13 @@ pattern TeamProcessAsks(from_dept: String, reply: String) -> String {
 // "" — второй проход не потребовался/не удался (вызывающий оставит черновик,
 // очищенный от маркеров — TeamStripAsks применён на всех путях).
 pattern TeamSecondPass(dept: String, query: String, context: String, draft: String) -> String {
+  // 0.41.0 (B1/№806): черновик первого прохода — LLM-выхлоп, untrusted;
+  // мойка биндинга у источника (маркеры [ASK: не искажаются)
+  let draft = redact(draft, "all")
   if contains(draft, "[ASK:") == false then { return "" }
   let asks = parse_json(TeamProcessAsks(dept, draft))
-  let n = to_float(json_get(asks, "n", 0.0))
+  // 0.41.0 (B1/№806): числовое решение — по мытому биндингу (форма WebhookBody)
+  let n = to_float(redact(to_string(json_get(asks, "n", 0.0)), "all"))
   if n <= 0.0 then { return TeamStripAsks(draft) }
   let clean = to_string(json_get(asks, "clean", ""))
   let consults = to_string(json_get(asks, "consults", ""))

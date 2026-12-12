@@ -351,11 +351,13 @@ pattern KKDebrief(dept_name: String, chat_id: String) -> String {
   if to_string(llm_result) == "()" then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
   if to_string(llm_result) == "()" then { return "Сервис недоступен." }
   let reply = to_string(llm_result)
-  let tone_check = KKValidateDebriefTone(reply)
+  // 0.41.0 (B1/№806): тон-гейт — interproc untrusted; мойка биндинга
+  let tone_check = redact(KKValidateDebriefTone(reply), "all")
   if contains(tone_check, "FAIL") then { let reply = reply + "\n\n[⚠️ TONE GATE: " + tone_check + " — перепиши в структурном ключе]" }
   // ── LLM-Verifier: debrief methodology quality ──
-  let kkv_resp = TryVal(try call_python("llm_verifier", "score", json_encode(["Debrief " + dept_name, reply, "Root cause analysis: Are structural errors identified with first-principles thinking? Actionability: Are specific corrective actions proposed? Psychological insight: Does it consider specialist psychotype and skill gaps?"])))
-  if ct_eq(to_string(kkv_resp), "()") == false and contains(to_string(kkv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let kkv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode(["Debrief " + dept_name, reply, "Root cause analysis: Are structural errors identified with first-principles thinking? Actionability: Are specific corrective actions proposed? Psychological insight: Does it consider specialist psychotype and skill gaps?"])))), "all")
+  if ct_eq(kkv_resp, "()") == false and contains(kkv_resp, "error") == false then {
     let kkv_parsed = TryVal(try parse_json(kkv_resp))
     let kkv_score = to_float(TryVal(try json_get(kkv_parsed, "result", "0.5")))
     let _ = AuditLog("kk_verify_score", "kavalnya", "score=" + to_string(kkv_score) + " dept=" + dept_name)

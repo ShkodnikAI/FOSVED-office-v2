@@ -1893,8 +1893,9 @@ pattern HandleDev(query: String, chat_id: String) -> String {
   if has_disclaimer then { let output = result }
 
   // ── LLM-Verifier: code/architecture quality ──
-  let dv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, output, "Technical accuracy: Are code snippets/architecture patterns correct? Security awareness: Are common vulnerabilities (injection, auth, data exposure) addressed? Best practices: Does it follow established patterns for the stated tech stack?"])))
-  if ct_eq(to_string(dv_resp), "()") == false and contains(to_string(dv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let dv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, output, "Technical accuracy: Are code snippets/architecture patterns correct? Security awareness: Are common vulnerabilities (injection, auth, data exposure) addressed? Best practices: Does it follow established patterns for the stated tech stack?"])))), "all")
+  if ct_eq(dv_resp, "()") == false and contains(dv_resp, "error") == false then {
     let dv_parsed = TryVal(try parse_json(dv_resp))
     let dv_score = to_float(TryVal(try json_get(dv_parsed, "result", "0.5")))
     let _ = AuditLog("dev_verify_score", dept, "score=" + to_string(dv_score))

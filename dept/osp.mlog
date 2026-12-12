@@ -313,7 +313,9 @@ pattern OSPAutoEscalate(topic: String, base_depth: Int) -> Int {
 // ═══════════════════════════════════════════════════════════════════════
 pattern HandleOSP(query: String, chat_id: String) -> String {
   let dept = "osp"
-  let t = lower(query)
+  // 0.41.0 (B1/№806): вход владельца — public-untrusted; мойка биндинга у
+  // источника деклассифицирует решения по t ниже (probe B1: токены не искажаются)
+  let t = redact(lower(query), "all")
   // TEAM-1 #480: сброс бюджетов командной работы на новый запрос
   // владельца (консультации, LLM-вызовы, стек глубины, тихий флаг)
   let _ = TeamBudgetReset()
@@ -372,12 +374,14 @@ pattern HandleOSP(query: String, chat_id: String) -> String {
   if ct_eq(enhanced, "") == false then { let reply = enhanced }
   // W4 #627: g1–g12 удалены (§7.3) — структурные проверки живут в карточном
   // контуре (OSPSaveCard → OSPMethodsGate), здесь — safety и LLM-verifier
-  let safety = OSPFinalSafetyCheck(reply)
+  // 0.41.0 (B1/№806): safety-гейт — untrusted; мойка биндинга
+  let safety = redact(OSPFinalSafetyCheck(reply), "all")
   if ct_eq(safety, "PASS") == false then { let reply = reply + "\n\n[SAFETY: " + safety + "]" }
   // ── LLM-Verifier: confidence scoring for strategic analysis ──
-  let ov_resp = TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, reply, "Analytical rigor: Logic and evidence quality? Probability calibration: Reasonable confidence levels? Actionability: Decision-relevant conclusions?"]), "all")))
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let ov_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, reply, "Analytical rigor: Logic and evidence quality? Probability calibration: Reasonable confidence levels? Actionability: Decision-relevant conclusions?"]), "all")))), "all")
   let mut ov_score = 0.0
-  if ct_eq(to_string(ov_resp), "()") == false and contains(to_string(ov_resp), "error") == false then {
+  if ct_eq(ov_resp, "()") == false and contains(ov_resp, "error") == false then {
     let ov_parsed = TryVal(try parse_json(ov_resp))
     let ov_score = to_float(TryVal(try json_get(ov_parsed, "result", "0.5")))
     let _ = AuditLog("osp_verify_score", dept, "score=" + to_string(ov_score) + " domain=" + domain + " depth=" + to_string(depth))
@@ -787,8 +791,10 @@ pattern BuildOSPContext(query: String, domain: String, chat_id: String, depth: I
   let now_info = YanaNowInfo()
   let domain_kb = OSPDomainKB(domain)
   let news = ""
-  let news_result = TryVal(try http_post("http://127.0.0.1:4000/news/fresh", json_encode({query: query, dept: "osp", limit: 5}), "application/json"))
-  if ct_eq(to_string(news_result), "()") == false then { let news = json_get(parse_json(news_result), "news", "") }
+  // 0.41.0 (B1/№806): news-шлюз (loopback) — POST-тело не чистится (№376);
+  // мойка биндинга у источника
+  let news_result = redact(to_string(TryVal(try http_post("http://127.0.0.1:4000/news/fresh", json_encode({query: query, dept: "osp", limit: 5}), "application/json"))), "all")
+  if ct_eq(news_result, "()") == false then { let news = json_get(parse_json(news_result), "news", "") }
   // #474 A.1 → TEAM-1 #480 A.6: живой поиск — для КАЖДОГО анализа ОСП,
   // но через командную работу с ЛЗ (разведсводка factpack, ADR-0016)
   // вместо собственного Tavily-вызова. Пропуск — только вневременные
@@ -811,7 +817,8 @@ pattern BuildOSPContext(query: String, domain: String, chat_id: String, depth: I
   let mut live_extra = ""
   if OSPSkipLiveSearch(query) == false then {
     let f_parts = split(freshness, "|")
-    let f_age = to_float(to_string(get(f_parts, 1.0)))
+    // 0.41.0 (B1/№806): числовое решение — по мытому биндингу (форма WebhookBody)
+    let f_age = to_float(redact(to_string(get(f_parts, 1.0)), "all"))
     if OSPEventfulTopic(query) and f_age > 6.0 then {
       let live_extra = OSPStaleTopicLive(query)
     }
@@ -821,8 +828,11 @@ pattern BuildOSPContext(query: String, domain: String, chat_id: String, depth: I
   // свежести при публикации). Непустой live = factpack LIVE без
   // скобки-отказа или непустой дополнительный Tavily-блок.
   let mut live_any_ok = false
-  if length(trim(live_raw)) > 0.0 and starts_with(trim(live_raw), "(") == false then { let live_any_ok = true }
-  if length(trim(live_extra)) > 0.0 and starts_with(trim(live_extra), "(") == false and starts_with(trim(live_extra), "[") == false then { let live_any_ok = true }
+  // 0.41.0 (B1/№806): решения по mut-живым данным — через мытые пробы
+  let live_raw_probe = redact(trim(live_raw), "all")
+  if length(live_raw_probe) > 0.0 and starts_with(live_raw_probe, "(") == false then { let live_any_ok = true }
+  let live_extra_probe = redact(trim(live_extra), "all")
+  if length(live_extra_probe) > 0.0 and starts_with(live_extra_probe, "(") == false and starts_with(live_extra_probe, "[") == false then { let live_any_ok = true }
   let _ = TryVal(try kv_set("osp_fresh_live_ok", "0"))
   if live_any_ok then { let _ = TryVal(try kv_set("osp_fresh_live_ok", "1")) }
   if OSPSkipLiveSearch(query) then { let _ = TryVal(try kv_set("osp_fresh_live_ok", "1")) }
@@ -859,17 +869,17 @@ pattern BuildOSPContext(query: String, domain: String, chat_id: String, depth: I
     }
     let fred_data = "\n\n=== FRED (макроданные) ===\n" + fred_lines
   }
-  let s_mem = to_string(memories)
+  let s_mem = redact(to_string(memories), "all")
   if ct_eq(s_mem, "()") then { let s_mem = "" }
-  let s_cor = to_string(corrections)
+  let s_cor = redact(to_string(corrections), "all")
   if ct_eq(s_cor, "()") then { let s_cor = "" }
-  let s_dlg = to_string(dialog)
+  let s_dlg = redact(to_string(dialog), "all")
   if ct_eq(s_dlg, "()") then { let s_dlg = "" }
-  let s_facts = to_string(facts)
+  let s_facts = redact(to_string(facts), "all")
   if ct_eq(s_facts, "()") then { let s_facts = "" }
-  let s_now = to_string(now_info)
+  let s_now = redact(to_string(now_info), "all")
   if ct_eq(s_now, "()") then { let s_now = "" }
-  let s_sk = to_string(skills)
+  let s_sk = redact(to_string(skills), "all")
   if ct_eq(s_sk, "()") then { let s_sk = "" }
   let context = profile + "\n\n=== Дата ===\n" + s_now + "\n\n=== Domain: " + domain + " ===\n" + domain_kb + "\n\n=== Skills ===\n" + s_sk + "\n\n=== News ===\n" + news + factpack_block + live_extra + fred_data + market_block + "\n\n=== Corrections ===\n" + s_cor + "\n\n=== Memory ===\n" + s_mem + "\n\n=== Консолидированные факты ===\n" + s_facts + "\n\n=== Dialog ===\n" + s_dlg + fresh_header + fresh_gate
   let context = context + "\n\n" + TeamAskBlock("osp")
@@ -968,18 +978,21 @@ pattern OSPDeepAnalyze(query: String, chat_id: String) -> String {
   // #469 A.2: сценарный гейт — сумма вероятностей 98–102%, непересекающиеся
   // диапазоны. Один повтор с указанием ошибки; повторный провал — отчёт
   // выходит с пометкой, прогноз НЕ записывается в верификацию (Brier).
-  let gate1 = OSPScenarioGateCheck(reply)
+  // 0.41.0 (B1/№806): гейт качества — untrusted; мойка биндинга
+  let gate1 = redact(OSPScenarioGateCheck(reply), "all")
   if starts_with(gate1, "FAIL") then {
     let prompt_fix = prompt + "\n\nОТВЕТ ОТВЕРГНУТ ГЕЙТОМ КАЧЕСТВА: " + gate1 + "\nИсправь: сценарии одной величины — взаимоисключающие диапазоны без пересечений; вероятности форматом P=<число>% (точечные или узкие ≤15 п.п.); сумма середин = 100% ±2. Сгенерируй отчёт заново целиком."
     let llm_fix = redact(to_string(TryVal(try call_llm(prompt_fix, query))), "all")
     if ct_eq(to_string(llm_fix), "()") == false then { let reply = to_string(llm_fix) }
   }
-  let gate = OSPScenarioGateCheck(reply)
+  // 0.41.0 (B1/№806): гейт качества — untrusted; мойка биндинга
+  let gate = redact(OSPScenarioGateCheck(reply), "all")
   let mut not_accepted = ""
   if starts_with(gate, "FAIL") then { let not_accepted = "\n\n[ПРОГНОЗ НЕ ПРИНЯТ К ВЕРИФИКАЦИИ: " + gate + " — вероятности не согласованы, запись в Brier не выполняется (наряд #469)]" }
   // W4 #627: g1–g12 удалены (§7.3) — структурные проверки методик теперь
   // в OSPSaveCard → OSPMethodsGate; здесь — safety (аналитический контур)
-  let safety = OSPFinalSafetyCheck(reply)
+  // 0.41.0 (B1/№806): safety-гейт — untrusted; мойка биндинга
+  let safety = redact(OSPFinalSafetyCheck(reply), "all")
   if ct_eq(safety, "PASS") == false then { let reply = reply + "\n\n[SAFETY: " + safety + "]" }
   let reply = reply + "\n\n" + OSPDisclaimerBottom() + not_accepted
   // #469 A.3: в верификацию (Brier) попадает только согласованное
@@ -991,7 +1004,8 @@ pattern OSPDeepAnalyze(query: String, chat_id: String) -> String {
   // единая точка записи; владельцу — проза + числовой хвост из строки БД
   let mut card_line = ""
   let mut body = reply
-  let card = OSPFExtractCard(reply)
+  // 0.41.0 (B1/№806): карточка прогноза — untrusted; мойка биндинга
+  let card = redact(OSPFExtractCard(reply), "all")
   if starts_with(card, "OK|") then {
     body = OSPFStripCard(reply)
     let cj = TryVal(try parse_json(substring(card, 3.0, length(card))))
@@ -1016,7 +1030,8 @@ pattern OSPDeepAnalyze(query: String, chat_id: String) -> String {
       let av = json_get(cj, "assumptions", "")
       let assum = "[]"
       if ct_eq(to_string(av), "()") == false and ct_eq(to_string(av), "") == false then { let assum = to_string(json_encode(av)) }
-      let saved = OSPSaveCard(query, p_raw, crit, as_of, resolve_by, src_json, aid, body, -1.0, dissent, methods, assum, 3)
+      // 0.41.0 (B1/№806): результат сохранения карточки — untrusted; мойка биндинга
+      let saved = redact(OSPSaveCard(query, p_raw, crit, as_of, resolve_by, src_json, aid, body, -1.0, dissent, methods, assum, 3), "all")
       if starts_with(saved, "OK|") or starts_with(saved, "GATED|") then {
         card_line = "\n\n" + OSPFCardLine(to_float(get(split(saved, "|"), 1.0)))
       }
@@ -1037,17 +1052,20 @@ pattern OSPFullAnalyze(query: String, chat_id: String) -> String {
   let reply = to_string(llm_result)
   // #469 A.2: сценарный гейт — как в OSPDeepAnalyze: один повтор,
   // повторный провал — пометка и отказ от записи прогноза.
-  let gate1 = OSPScenarioGateCheck(reply)
+  // 0.41.0 (B1/№806): гейт качества — untrusted; мойка биндинга
+  let gate1 = redact(OSPScenarioGateCheck(reply), "all")
   if starts_with(gate1, "FAIL") then {
     let prompt_fix = prompt + "\n\nОТВЕТ ОТВЕРГНУТ ГЕЙТОМ КАЧЕСТВА: " + gate1 + "\nИсправь: сценарии одной величины — взаимоисключающие диапазоны без пересечений; вероятности форматом P=<число>% (точечные или узкие ≤15 п.п.); сумма середин = 100% ±2. Сгенерируй отчёт заново целиком."
     let llm_fix = redact(to_string(TryVal(try call_llm(prompt_fix, query))), "all")
     if ct_eq(to_string(llm_fix), "()") == false then { let reply = to_string(llm_fix) }
   }
-  let gate = OSPScenarioGateCheck(reply)
+  // 0.41.0 (B1/№806): гейт качества — untrusted; мойка биндинга
+  let gate = redact(OSPScenarioGateCheck(reply), "all")
   let mut not_accepted = ""
   if starts_with(gate, "FAIL") then { let not_accepted = "\n\n[ПРОГНОЗ НЕ ПРИНЯТ К ВЕРИФИКАЦИИ: " + gate + " — вероятности не согласованы, запись в Brier не выполняется (наряд #469)]" }
   // W4 #627: g1–g12 удалены (§7.3) — safety (аналитический контур)
-  let safety = OSPFinalSafetyCheck(reply)
+  // 0.41.0 (B1/№806): safety-гейт — untrusted; мойка биндинга
+  let safety = redact(OSPFinalSafetyCheck(reply), "all")
   if ct_eq(safety, "PASS") == false then { let reply = reply + "\n\n[SAFETY: " + safety + "]" }
   let reply = reply + "\n\n" + OSPDisclaimerBottom() + not_accepted
   // #469 A.3: в верификацию (Brier) попадает только согласованное
@@ -1059,7 +1077,8 @@ pattern OSPFullAnalyze(query: String, chat_id: String) -> String {
   // единая точка записи; владельцу — проза + числовой хвост из строки БД
   let mut card_line = ""
   let mut body = reply
-  let card = OSPFExtractCard(reply)
+  // 0.41.0 (B1/№806): карточка прогноза — untrusted; мойка биндинга
+  let card = redact(OSPFExtractCard(reply), "all")
   if starts_with(card, "OK|") then {
     body = OSPFStripCard(reply)
     let cj = TryVal(try parse_json(substring(card, 3.0, length(card))))
@@ -1082,7 +1101,8 @@ pattern OSPFullAnalyze(query: String, chat_id: String) -> String {
       let av = json_get(cj, "assumptions", "")
       let assum = "[]"
       if ct_eq(to_string(av), "()") == false and ct_eq(to_string(av), "") == false then { let assum = to_string(json_encode(av)) }
-      let saved = OSPSaveCard(query, p_raw, crit, as_of, resolve_by, src_json, aid, body, -1.0, dissent, methods, assum, 4)
+      // 0.41.0 (B1/№806): результат сохранения карточки — untrusted; мойка биндинга
+      let saved = redact(OSPSaveCard(query, p_raw, crit, as_of, resolve_by, src_json, aid, body, -1.0, dissent, methods, assum, 4), "all")
       if starts_with(saved, "OK|") or starts_with(saved, "GATED|") then {
         card_line = "\n\n" + OSPFCardLine(to_float(get(split(saved, "|"), 1.0)))
       }
@@ -1224,7 +1244,8 @@ pattern OSPRegisterBet(query: String, chat_id: String) -> String {
   if ct_eq(to_string(llm_result), "()") then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
   if ct_eq(to_string(llm_result), "()") then { return "Сервис недоступен." }
   let reply = to_string(llm_result)
-  let safety = OSPFinalSafetyCheck(reply)
+  // 0.41.0 (B1/№806): safety-гейт — untrusted; мойка биндинга
+  let safety = redact(OSPFinalSafetyCheck(reply), "all")
   if ct_eq(safety, "PASS") == false then { let reply = reply + "\n\n[SAFETY: " + safety + "]" }
   let reply = reply + "\n\n" + OSPDisclaimerBottom()
   let _ = db_execute("INSERT INTO asymmetric_bet (thesis, status) VALUES (?, 'OPEN')", [substring(query, 0, 500)])
@@ -1618,7 +1639,8 @@ pattern OSPSaveCard(question: String, p_raw: Float, criteria: String, as_of: Str
   // поиск ничего не дал → прогноз не публикуется, владельцу — строка с
   // возрастом (инцидент 17.11: прогноз по мосту 72% вышел на данных
   // суток давности и был опровергнут в тот же день).
-  let fresh_check = OSPFreshnessVerdict(question, OSPFreshnessData(question, "osp"), kv_get("osp_fresh_live_ok") == "1")
+  // 0.41.0 (B1/№806): вердикт свежести (kv-шов) — untrusted; мойка биндинга
+  let fresh_check = redact(OSPFreshnessVerdict(question, OSPFreshnessData(question, "osp"), kv_get("osp_fresh_live_ok") == "1"), "all")
   if starts_with(fresh_check, "defer|") then {
     let reason = substring(fresh_check, 7.0, length(fresh_check))
     let _ = db_execute("INSERT INTO osp_forecast (kind, question, resolution_criteria, as_of, resolve_by, status, p_raw, crowd_p, sources_json, analysis_id, models_json, gate_report) VALUES ('owner', ?, ?, ?, ?, 'gated', ?, -1, ?, ?, '{\"n_runs\":1}', ?)", [question, criteria, as_of, resolve_by, to_string(p_raw), src_json, to_string(analysis_id), reason])
@@ -2976,18 +2998,21 @@ pattern OSPCurveCommand(rest: String, chat_id: String) -> String {
     period = arg
   }
   let svg_path = "visuals/osp_calibration_owner_" + period + ".svg"
-  let cr = OSPCalibrationCurve("owner", period, svg_path)
+  // 0.41.0 (B1/№806): кривая калибровки — untrusted; мойка биндинга
+  let cr = redact(OSPCalibrationCurve("owner", period, svg_path), "all")
   let mut out = OSPDisclaimer() + "\n\n📐 Калибровочная кривая (owner, " + period + ")\n" + cr
   if starts_with(cr, "OK|") {
     // строка period из monthly_reviews — уже с кривой; доставляем SVG документом
     let rows = query("SELECT calibration_curve FROM monthly_reviews WHERE year_month = ?", [period])
-    if length(rows) > 0.0 {
+    // 0.41.0 (B1/№806): hash-форма (NightSlot) для length-решения по query
+    if redact(to_string(rows), "hash_only") != redact("()", "hash_only") and length(rows) > 0.0 {
       out = out + "\n\nКривая (бакет: n, средний p, частота исхода): " + to_string(json_get(get(rows, 0.0), "calibration_curve", ""))
     }
     if chat_id != "" and length(svg_path) > 0.0 and contains(cr, "|svg=" + svg_path) {
       let body = json_encode({path: svg_path, chat_id: to_float(chat_id), caption: "Калибровочная кривая ОСП (owner, " + period + "): частота исходов по бакетам p_final"})
-      let resp = TryVal(try http_post("http://127.0.0.1:4000/send-document", body, "application/json", 90.0))
-      if to_string(resp) == "()" {
+      // 0.41.0 (B1/№806): send-шлюз (loopback) — untrusted; мойка биндинга
+      let resp = redact(to_string(TryVal(try http_post("http://127.0.0.1:4000/send-document", body, "application/json", 90.0))), "all")
+      if ct_eq(resp, "()") {
         out = out + "\n\n(SVG не доставлен — сервис отправки не ответил; файл: " + svg_path + ")"
       }
     }

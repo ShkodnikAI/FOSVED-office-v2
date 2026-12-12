@@ -62,11 +62,15 @@ pattern ForgeRunScript(script: String) -> Dict {
   // абсолютные пути ядро отвергает SANDBOX_VIOLATION — проверено)
   let script_path = "forge-tmp/run_" + stamp + ".sh"
   let _ = write_file(script_path, script)
-  let out = TryVal(try exec("bash forge-tmp/run_" + stamp + ".sh > forge-tmp/run_" + stamp + ".out 2>&1; code=$?; head -c 20000 forge-tmp/run_" + stamp + ".out; echo \"___EXIT:$code\""))
-  if ct_eq(to_string(out), "()") then {
+  // 0.41.0 (B1/№806): exec-выход — public-untrusted; мойка биндинга у
+  // источника деклассифицирует exit_code/output для всех решений вызывающих
+  // (маркеры ___EXIT/COMMIT-OK, sha-ревизии и пути «all»-мойкой не
+  // искажаются — probe B1; ПДн в выхлопе маскируется, что и требуется)
+  let out = redact(to_string(TryVal(try exec("bash forge-tmp/run_" + stamp + ".sh > forge-tmp/run_" + stamp + ".out 2>&1; code=$?; head -c 20000 forge-tmp/run_" + stamp + ".out; echo \"___EXIT:$code\""))), "all")
+  if ct_eq(out, "()") then {
     return { exit_code: -1.0, output: "exec сбой (гейт ядра/таймаут)" }
   }
-  let parts = split(to_string(out), "___EXIT:")
+  let parts = split(out, "___EXIT:")
   if length(parts) < 2.0 then {
     // маркера нет (обрезка/сбой exec) — честный сбой, не падение
     return { exit_code: -1.0, output: "exec сбой: нет маркера ___EXIT (обрезка/таймаут ядра)" }
@@ -1055,7 +1059,10 @@ pattern _MaskSecrets(project_slug: String, output: String) -> String {
     let secret_ref = redact(to_string(json_get(r, "secret_ref", "")), "all")
     if ct_eq(secret_ref, "") == false then {
       let val = GetSecret(secret_ref)
-      if ct_eq(val, "") == false and length(val) >= 8.0 then { let masked = replace(masked, val, "***") }
+      // 0.41.0 (B1/№806): решение о маскировании — по мытой пробе; сам val
+      // уходит в replace() немытым (токен-секрет redact('all') исказил бы)
+      let val_probe = redact(to_string(val), "all")
+      if ct_eq(val_probe, "") == false and length(val_probe) >= 8.0 then { let masked = replace(masked, val, "***") }
     }
   }
   // офисные env-секреты (значения ≥8 символов); №715 KEYS-2: GROK/NVIDIA/

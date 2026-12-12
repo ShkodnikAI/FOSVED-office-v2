@@ -288,9 +288,10 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
   let reply = to_string(draft)
 
   // B.6 разбор «конкурирующим профессионалом» — сильная модель из реестра
-  let rival = TryVal(try call_python("llm_verifier", "rival_review", redact(json_encode([query, reply, live]), "all")))
+  // 0.41.0 (B1/№806): выхлоп rival_review — untrusted; мойка биндинга у источника
+  let rival = redact(to_string(TryVal(try call_python("llm_verifier", "rival_review", redact(json_encode([query, reply, live]), "all")))), "all")
   let rival_note = ""
-  if ct_eq(to_string(rival), "()") == false then {
+  if ct_eq(rival, "()") == false then {
     let rival_parsed = TryVal(try parse_json(to_string(rival)))
     let rival_ok = to_string(json_get(rival_parsed, "ok", "0"))
     if ct_eq(rival_ok, "1") then {
@@ -329,8 +330,9 @@ pattern ExpertRunReport(query: String, chat_id: String, deep: Bool) -> String {
       let llm_result2 = redact(to_string(TryVal(try call_llm(draft_sys, draft_user))), "all")
       if to_string(llm_result2) != "()" then {
         let reply2 = to_string(llm_result2)
-        let sel_resp = TryVal(try call_python("llm_verifier", "select", redact(json_encode([query, json_encode([reply, reply2]), "Depth: Professional depth? Mechanism: Every nuance has a why? Sources: Negative nuances sourced?"]), "all")))
-        if ct_eq(to_string(sel_resp), "()") == false and contains(to_string(sel_resp), "error") == false then {
+        // 0.41.0 (B1/№806): выхлоп select — untrusted; мойка биндинга у источника
+        let sel_resp = redact(to_string(TryVal(try call_python("llm_verifier", "select", redact(json_encode([query, json_encode([reply, reply2]), "Depth: Professional depth? Mechanism: Every nuance has a why? Sources: Negative nuances sourced?"]), "all")))), "all")
+        if ct_eq(sel_resp, "()") == false and contains(sel_resp, "error") == false then {
           let sel_parsed = TryVal(try parse_json(sel_resp))
           let best_idx = to_int(TryVal(try json_get(sel_parsed, "result", "0")))
           if best_idx == 1 then { let reply = reply2 }

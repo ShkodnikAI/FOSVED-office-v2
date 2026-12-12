@@ -45,8 +45,10 @@ pattern BuildContext(dept: String, query: String, chat_id: String) -> String {
   let news = ""
   if dept == "osp" or dept == "lz" then {
     let news_body = json_encode({query: query, dept: dept, limit: 5})
-    let news_result = TryVal(try http_post("http://127.0.0.1:4000/news/fresh", news_body, "application/json"))
-    if ct_eq(to_string(news_result), "()") == false then {
+    // 0.41.0 (B1/№806): news-шлюз (loopback) — POST-тело не чистится (№376);
+    // мойка биндинга у источника деклассифицирует решения ниже
+    let news_result = redact(to_string(TryVal(try http_post("http://127.0.0.1:4000/news/fresh", news_body, "application/json"))), "all")
+    if ct_eq(news_result, "()") == false then {
       let news_parsed = TryVal(try parse_json(news_result))
       if ct_eq(to_string(news_parsed), "()") == false then {
         let news = redact(to_string(json_get(news_parsed, "news", "")), "all")
@@ -55,53 +57,54 @@ pattern BuildContext(dept: String, query: String, chat_id: String) -> String {
   }
 
   // Guard all context variables against Unit from try
-  let s_memories = to_string(memories)
+  let s_memories = redact(to_string(memories), "all")
   if s_memories == "()" then { let s_memories = "" }
-  let s_corrections = to_string(corrections)
+  let s_corrections = redact(to_string(corrections), "all")
   if s_corrections == "()" then { let s_corrections = "" }
-  let s_dialog = to_string(dialog)
+  let s_dialog = redact(to_string(dialog), "all")
   if s_dialog == "()" then { let s_dialog = "" }
-  let s_now = to_string(now_info)
+  let s_now = redact(to_string(now_info), "all")
   if s_now == "()" then { let s_now = "" }
-  let s_skills = to_string(skills)
+  let s_skills = redact(to_string(skills), "all")
   if s_skills == "()" then { let s_skills = "" }
-  let s_injected = to_string(injected)
+  let s_injected = redact(to_string(injected), "all")
   if s_injected == "()" then { let s_injected = "" }
-  let s_steer = to_string(steer)
+  let s_steer = redact(to_string(steer), "all")
   if s_steer == "()" then { let s_steer = "" }
-  let s_persona = to_string(persona)
+  let s_persona = redact(to_string(persona), "all")
   if s_persona == "()" then { let s_persona = "" }
-  let s_brand = to_string(brand)
+  let s_brand = redact(to_string(brand), "all")
   if s_brand == "()" then { let s_brand = "" }
-  let s_consensus = to_string(consensus)
+  let s_consensus = redact(to_string(consensus), "all")
   if s_consensus == "()" then { let s_consensus = "" }
-  let s_learnings = to_string(learnings)
+  let s_learnings = redact(to_string(learnings), "all")
   if s_learnings == "()" then { let s_learnings = "" }
-  let s_owner_profile = to_string(owner_profile)
+  let s_owner_profile = redact(to_string(owner_profile), "all")
   if s_owner_profile == "()" then { let s_owner_profile = "" }
-  let s_sub_agent = to_string(sub_agent)
+  let s_sub_agent = redact(to_string(sub_agent), "all")
   if s_sub_agent == "()" then { let s_sub_agent = "" }
   let context = profile + "\n\n=== Текущая дата и время ===\n" + s_now + "\n\n=== Active Skills ===\n" + s_skills + "\n\n=== Corrections ===\n" + s_corrections + "\n\n=== Cross-dept Context ===" + s_injected + "\n\n=== Steering ===" + s_steer + "\n\n=== Long-term Memory ===\n" + s_memories + "\n\n=== Recent Dialog ===\n" + s_dialog
 
   // IDEA-5/6/7: Append persona, brand, sub-agent if present
-  if s_persona != "" then { let context = context + "\n\n" + s_persona }
-  if s_brand != "" then { let context = context + "\n\n" + s_brand }
+  if ct_eq(s_persona, "") == false then { let context = context + "\n\n" + s_persona }
+  if ct_eq(s_brand, "") == false then { let context = context + "\n\n" + s_brand }
   if s_sub_agent != "" then { let context = context + "\n\n=== Sub-Agent Specialization ===\nТы работаешь в роли суб-агента: " + s_sub_agent + ". Применяй специализацию этого под-роли."
   }
   // IDEA-1/2: Append consensus and learnings
-  if s_consensus != "" then { let context = context + "\n\n=== Cross-Session Consensus (baton) ===\n" + s_consensus }
-  if s_learnings != "" then { let context = context + "\n\n" + s_learnings }
+  if ct_eq(s_consensus, "") == false then { let context = context + "\n\n=== Cross-Session Consensus (baton) ===\n" + s_consensus }
+  if ct_eq(s_learnings, "") == false then { let context = context + "\n\n" + s_learnings }
   // FO-019: профиль владельца одним вызовом (вместо ad-hoc сборки)
-  if s_owner_profile != "" then { let context = context + "\n\n" + s_owner_profile }
+  if ct_eq(s_owner_profile, "") == false then { let context = context + "\n\n" + s_owner_profile }
 
   // Append fresh news if available
-  if news != "" then {
+  if ct_eq(news, "") == false then {
   // FOIP-003.10: Product context for marketing dept
   if dept == "marketing" then {
-    let pc = kv_get("product_context:" + chat_id)
-    if pc == "" then { let pc = kv_get("product_context:default") }
-    if to_string(pc) != "()" then {
-      if pc != "" then {
+    // 0.41.0 (B1/№806): kv-контекст продукта — untrusted; мойка биндингов
+    let pc = redact(to_string(kv_get("product_context:" + chat_id)), "all")
+    if ct_eq(pc, "") == false then { let pc = redact(to_string(kv_get("product_context:default")), "all") }
+    if ct_eq(pc, "()") == false then {
+      if ct_eq(pc, "") == false then {
         let context = context + "\n\n=== Product Context ===\n" + pc
       }
     }

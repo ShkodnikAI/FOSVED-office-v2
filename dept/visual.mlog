@@ -1154,8 +1154,11 @@ pattern VisualRecallTest(visual_id: String) -> String {
 // ═══════════════════════════════════════════════════════════════════════
 
 pattern HandleVisual(query: String, chat_id: String) -> String {
-  let q = lower(query)
-  let t = trim(query)
+  // 0.41.0 (B1/№806): вход владельца — public-untrusted; мойка биндингов у
+  // источника деклассифицирует все решения по q/t ниже (команды-токены и
+  // id «all»-мойкой не искажаются — probe B1)
+  let q = redact(lower(query), "all")
+  let t = redact(trim(query), "all")
 
   // ── naryad #379: 8 слэш-команд из промпта отдела (раньше были keyword-only) ──
 
@@ -1292,8 +1295,9 @@ pattern HandleVisual(query: String, chat_id: String) -> String {
   if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
   let reply = to_string(llm_result)
   // ── LLM-Verifier: visualization quality ──
-  let visv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Visual clarity: Is the recommended visualization type appropriate for the data? Data accuracy: Would the suggested chart/graph represent data faithfully? Composition: Are layout, color, and hierarchy well-considered?"])))
-  if ct_eq(to_string(visv_resp), "()") == false and contains(to_string(visv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let visv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Visual clarity: Is the recommended visualization type appropriate for the data? Data accuracy: Would the suggested chart/graph represent data faithfully? Composition: Are layout, color, and hierarchy well-considered?"])))), "all")
+  if ct_eq(visv_resp, "()") == false and contains(visv_resp, "error") == false then {
     let visv_parsed = TryVal(try parse_json(visv_resp))
     let visv_score = to_float(TryVal(try json_get(visv_parsed, "result", "0.5")))
     let _ = AuditLog("visual_verify_score", dept, "score=" + to_string(visv_score))

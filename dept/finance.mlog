@@ -221,7 +221,9 @@ pattern FinanceForecastsAPI(jurisdiction: String, result_type: String, limit: In
 
 pattern HandleFinance(query: String, chat_id: String) -> String {
   let dept = "finance"
-  let t = lower(query)
+  // 0.41.0 (B1/№806): вход владельца — public-untrusted; мойка биндинга у
+  // источника деклассифицирует решения по t ниже (probe B1: токены не искажаются)
+  let t = redact(lower(query), "all")
 
   // ── Sub-command routing (specific first, general last) ──
   if starts_with(t, "/finance forecast") or starts_with(t, "/finance-forecast") then {
@@ -324,8 +326,9 @@ pattern HandleFinance(query: String, chat_id: String) -> String {
   let reply = reply + "\n\n" + disclaimer_bottom
   let reply = FinanceFinalSafetyCheck(reply)
   // ── LLM-Verifier: financial analysis quality ──
-  let finv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Numerical precision: Are all numbers specific with sources or explicit assumptions? Jurisdiction awareness: Correct tax/legal context for stated jurisdiction? Cashflow logic: Do revenue/expense/cash flows connect logically?"])))
-  if ct_eq(to_string(finv_resp), "()") == false and contains(to_string(finv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let finv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Numerical precision: Are all numbers specific with sources or explicit assumptions? Jurisdiction awareness: Correct tax/legal context for stated jurisdiction? Cashflow logic: Do revenue/expense/cash flows connect logically?"])))), "all")
+  if ct_eq(finv_resp, "()") == false and contains(finv_resp, "error") == false then {
     let finv_parsed = TryVal(try parse_json(finv_resp))
     let finv_score = to_float(TryVal(try json_get(finv_parsed, "result", "0.5")))
     let _ = AuditLog("finance_verify_score", dept, "score=" + to_string(finv_score) + " intent=" + intent)
@@ -377,8 +380,9 @@ pattern BuildFinanceContext(query: String, jurisdiction: String, business_form: 
   // Jurisdiction knowledge
   let jx_kb = ""
   let jx_file = "library/knowledge/finance/jurisdictions/" + jurisdiction + ".md"
-  let jx_content = SkillFileRead(jx_file)  // #771 H
-  if jx_content != "" then { let jx_kb = "\n\n=== JURISDICTION KB: " + jurisdiction + " ===\n" + jx_content }
+  // 0.41.0 (B1/№806): содержимое KB-файла — untrusted; мойка биндинга
+  let jx_content = redact(SkillFileRead(jx_file), "all")  // #771 H
+  if ct_eq(jx_content, "") == false then { let jx_kb = "\n\n=== JURISDICTION KB: " + jurisdiction + " ===\n" + jx_content }
 
   // Business form knowledge
   // office#357: явная карта код→файл. Linux чувствителен к регистру, а
@@ -391,8 +395,9 @@ pattern BuildFinanceContext(query: String, jurisdiction: String, business_form: 
   if business_form == "selfemployed" then { let bf_name = "SELF_EMPLOYED" }
   let bf_kb = ""
   let bf_file = "library/knowledge/finance/business-forms/" + bf_name + ".md"
-  let bf_content = SkillFileRead(bf_file)  // #771 H
-  if bf_content != "" then { let bf_kb = "\n\n=== BUSINESS FORM KB: " + business_form + " ===\n" + bf_content }
+  // 0.41.0 (B1/№806): содержимое KB-файла — untrusted; мойка биндинга
+  let bf_content = redact(SkillFileRead(bf_file), "all")  // #771 H
+  if ct_eq(bf_content, "") == false then { let bf_kb = "\n\n=== BUSINESS FORM KB: " + business_form + " ===\n" + bf_content }
 
   // Compatibility matrix
   let compat_kb = ""
@@ -400,7 +405,9 @@ pattern BuildFinanceContext(query: String, jurisdiction: String, business_form: 
   if compat_content != "" then { let compat_kb = "\n\n=== COMPATIBILITY MATRIX ===\n" + compat_content }
 
   // Guard against Unit from try
-  let s_memories = to_string(memories)
+  // 0.41.0 (B1/№806): recall-память — public-untrusted; мойка биндинга
+  // (после мойки «== "()"» деклассифицирует — доказано BuildContext)
+  let s_memories = redact(to_string(memories), "all")
   if s_memories == "()" then { let s_memories = "" }
   let s_corrections = to_string(corrections)
   if s_corrections == "()" then { let s_corrections = "" }

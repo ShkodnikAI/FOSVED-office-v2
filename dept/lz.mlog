@@ -219,7 +219,9 @@ pattern LZStripCommand(text: String) -> String {
 
 pattern HandleLZ(query: String, chat_id: String) -> String {
   let dept = "lz"
-  let t = lower(query)
+  // 0.41.0 (B1/№806): вход владельца — public-untrusted; мойка биндинга у
+  // источника деклассифицирует решения по t ниже (probe B1: токены не искажаются)
+  let t = redact(lower(query), "all")
   let disclaimer = LZDisclaimer()
 
   // ── Domain-specific scans ──
@@ -407,8 +409,9 @@ pattern HandleLZ(query: String, chat_id: String) -> String {
   }
 
   // ── LLM-Verifier: intelligence quality scoring ──
-  let lzv_resp = TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, result, "Source quality: Are claims grounded in verifiable evidence? Analytical depth: Multiple perspectives and second-order effects? Signal vs noise: Distinguishes emerging signals from noise?"]), "all")))
-  if ct_eq(to_string(lzv_resp), "()") == false and contains(to_string(lzv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let lzv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, result, "Source quality: Are claims grounded in verifiable evidence? Analytical depth: Multiple perspectives and second-order effects? Signal vs noise: Distinguishes emerging signals from noise?"]), "all")))), "all")
+  if ct_eq(lzv_resp, "()") == false and contains(lzv_resp, "error") == false then {
     let lzv_parsed = TryVal(try parse_json(lzv_resp))
     let lzv_score = to_float(TryVal(try json_get(lzv_parsed, "result", "0.5")))
     let _ = AuditLog("lz_verify_score", dept, "score=" + to_string(lzv_score) + " domain=" + domain)
@@ -1402,7 +1405,8 @@ pattern LZChannels() -> String {
 pattern LZPublicChannelAdd(username: String) -> String {
   let uname = trim(replace(username, "@", ""))
   if ct_eq(uname, "") then { return "⚠️ Формат: /lz channel add <username>" }
-  let live = TryVal(try call_python("tg_public", "check_channel_live", json_encode([uname])))
+  // 0.41.0 (B1/№806): выхлоп tg_public — untrusted; мойка биндинга у источника
+  let live = redact(to_string(TryVal(try call_python("tg_public", "check_channel_live", json_encode([uname])))), "all")
   if contains(live, "\"ok\": true") then {
     let exists = query("SELECT id FROM lz_telegram_channels WHERE channel_id = ?", [uname])
     if length(exists) > 0.0 then { return "Канал @" + uname + " уже в мониторинге" }

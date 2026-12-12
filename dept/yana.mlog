@@ -214,10 +214,12 @@ pattern YanaNewsFreshnessBlock(query: String) -> String {
   // событийный вопрос: новость/событие/произошло/сейчас + маркеры
   let eventful = contains(t, "событ") or contains(t, "новост") or contains(t, "произош") or contains(t, "случил") or contains(t, "сейчас") or contains(t, "сегодня") or contains(t, "вчера") or contains(t, "удар") or contains(t, "атак") or contains(t, "взрыв") or contains(t, "авари") or contains(t, "мост") or contains(t, "станци")
   if eventful == false then { return "" }
-  let resp = TryVal(try http_post("http://127.0.0.1:4000/news/freshness", json_encode({query: query, dept: "osp"}), "application/json"))
-  if redact(to_string(resp), "all") == "()" then { return "" }
-  let parsed = TryVal(try parse_json(to_string(resp)))
-  if redact(to_string(parsed), "all") == "()" then { return "" }
+  // 0.41.0 (B1/№806): news-шлюз (loopback) — untrusted; мойка биндингов у
+  // источника (inline-мойка в условии не деклассифицирует — B1/№806)
+  let resp = redact(to_string(TryVal(try http_post("http://127.0.0.1:4000/news/freshness", json_encode({query: query, dept: "osp"}), "application/json"))), "all")
+  if ct_eq(resp, "()") then { return "" }
+  let parsed = TryVal(try parse_json(resp))
+  if ct_eq(to_string(parsed), "()") then { return "" }
   let latest = redact(to_string(json_get(parsed, "topic_latest", "")), "all")
   let age = to_string(to_int(to_float(to_string(json_get(parsed, "topic_age_hours", "-1")))))
   let last_collect = redact(to_string(json_get(parsed, "last_collect", "")), "all")
@@ -231,11 +233,12 @@ pattern YanaNewsFreshnessBlock(query: String) -> String {
   // честно деградирует, если шов не определён: проверка через
   // try-вызов обёртки ниже (живая проба n384 держит сценарий зелёным).
   let mut searched_line = "живой поиск не выполнен (шов Tavily недоступен в этом контуре)"
-  let tk = TryVal(try TavilyKey())
-  if redact(to_string(tk), "all") != "()" and trim(redact(to_string(tk), "all")) != "" then {
-    let tresponse = TryVal(try TavilySearch(query, "yana"))
-    let tresp = to_string(tresponse)
-    if redact(tresp, "all") == "()" then {
+  // 0.41.0 (B1/№806): проба ключа — мытый биндинг (inline не деклассифицирует)
+  let tk = redact(to_string(TryVal(try TavilyKey())), "all")
+  if ct_eq(tk, "()") == false and ct_eq(trim(tk), "") == false then {
+    // 0.41.0 (B1/№806): выхлоп Tavily — untrusted; мойка биндинга
+    let tresp = redact(to_string(TryVal(try TavilySearch(query, "yana"))), "all")
+    if ct_eq(tresp, "()") then {
       let searched_line = "живой поиск не выполнен (сеть Tavily недоступна)"
     } else {
       if redact(tresp, "all") == "(budget)" then {
@@ -359,8 +362,10 @@ pattern HandleYana(query: String, chat_id: String) -> String {
   }
   // ── Self-verification (selective — only for substantive queries, non-blocking) ──
   if length(query) > 50.0 then {
-    let v_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Accuracy: Correct information? Relevance: Addresses question? No hallucination or fabrication?"])))
-    if redact(to_string(v_resp), "all") != "()" and contains(to_string(v_resp), "error") == false then {
+    // 0.41.0 (B1/№806): мойка биндинга у источника (inline-мойка в
+    // условии не деклассифицирует — B1/№806); условие — канонический ct_eq
+    let v_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Accuracy: Correct information? Relevance: Addresses question? No hallucination or fabrication?"])))), "all")
+    if ct_eq(v_resp, "()") == false and contains(v_resp, "error") == false then {
       let v_parsed = TryVal(try parse_json(v_resp))
       let v_score = to_float(TryVal(try json_get(v_parsed, "result", "0.5")))
       let _ = AuditLog("yana_self_verify", "yana", "score=" + to_string(v_score))
@@ -674,8 +679,9 @@ pattern DeliverDueReminders() -> String {
     let runtil = redact(to_string(json_get(row, "until_date", "")), "all")
     let mut target_chat = rchat
     if target_chat == "" then { target_chat = env("OWNER_TELEGRAM_ID") }
-    let send_result = TryVal(try SendTelegramReply(target_chat, "Напоминание: " + rtext))
-    if to_string(send_result) != "()" then {
+    // 0.41.0 (B1/№806): send-результат — untrusted; мойка биндинга + ct_eq
+    let send_result = redact(to_string(TryVal(try SendTelegramReply(target_chat, "Напоминание: " + rtext))), "all")
+    if ct_eq(send_result, "()") == false then {
       let _ = query("UPDATE yana_events SET reminded_at = datetime('now') WHERE id = ?", [rid])
       if rkind == "once" then {
         let _ = query("UPDATE yana_events SET active = 0 WHERE id = ?", [rid])
