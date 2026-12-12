@@ -1958,7 +1958,16 @@ pattern NightSlot() -> String {
           if redact(ua_result, "hash_only") == redact("()", "hash_only") or redact(ua_result, "hash_only") == redact("null", "hash_only") then { ua_result = "{}" }
         } else {
           phase_fail = phase_fail + 1.0
-          ua_note = "задание UA не завершилось: state=" + redact(ua_state, "all")
+          // #778 п.2: причина из реестра заданий №596 — поле error статуса
+          // (прод: «state=failed» без причины не позволял отличить OOM /
+          // write-лок / иное). Источник недоверенный — мойка у источника
+          // (redact all, идиома волны #804), сравнение мытого значения.
+          let ua_err = redact(to_string(json_get(ua_poll_json, "error", "")), "all")
+          if ua_err != "" and ua_err != "null" then {
+            ua_note = "задание UA не завершилось: state=" + redact(ua_state, "all") + " — " + substring(ua_err, 0.0, 160.0)
+          } else {
+            ua_note = "задание UA не завершилось: state=" + redact(ua_state, "all")
+          }
         }
       }
     } else {
@@ -2075,7 +2084,13 @@ pattern NightSlot() -> String {
       }
     }
   }
-  let result = "Phase 0: UA Analysis\n" + ua_summary + "\n\n" + result + "\n\nPhase 1-2: LZ + Memory\n" + lz_line + "\n\n" + substring(mem_summary, 0, 400) + "\n\nPhase 4: Устаревшие отделы\n" + stale_result + "\n\nPhase 5: Ключи и провайдеры\n" + keys_summary
+  // #778 п.5: идентичность ночного прогона — метки старта/финиша слота
+  // (эпохи; уникальны каждую ночь: дословно повторённый текст двух ночей
+  // отличим от кэша по этим числам и длительности). Пробегает во все
+  // выгрузки: kv admin_night_summary, review_json, лента outbox «night».
+  let slot_finished = now()
+  let run_line = "Прогон ночи: " + to_string(to_int(slot_started)) + " → " + to_string(to_int(slot_finished)) + " (" + to_string(to_int(slot_finished - slot_started)) + " c)\n\n"
+  let result = run_line + "Phase 0: UA Analysis\n" + ua_summary + "\n\n" + result + "\n\nPhase 1-2: LZ + Memory\n" + lz_line + "\n\n" + substring(mem_summary, 0, 400) + "\n\nPhase 4: Устаревшие отделы\n" + stale_result + "\n\nPhase 5: Ключи и провайдеры\n" + keys_summary
 
   // ── #485 A.3: итог ночного цикла — сохранение, аудит и Telegram ──
   // Статус честный: "ok" только если все фазы ответили; иначе partial с числом.
