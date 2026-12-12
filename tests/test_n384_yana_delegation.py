@@ -38,6 +38,9 @@ def _run(binary: str):
     # 0.34.1 (№829, exit п.6 №833): фикс мис-диспетчеризации VM — --reference снят
     # (был: 0.34.0 №800/ADR-0197, дивергенция аргументов на харнессе _Mark).
     # 0.27.1 флага не знает — его run и есть TW.
+    # 0.41.0 (№953 + окно B1/№806): фикстура несёт untrusted-decision
+    # находки — run-гейты требуют документированный opt-out; 0.27.1
+    # флага не знает (его run и есть TW), ему флаг не передаём.
     args = [str(REPO_ROOT / binary), "run"]
     return subprocess.run(
         args + [str(SCENARIO)],

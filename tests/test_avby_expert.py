@@ -114,7 +114,8 @@ def test_mlog_pattern_exists_and_is_gated_by_automotive_topic():
     run = EXPERT_MLOG[EXPERT_MLOG.index("pattern ExpertRunReport("):]
     avby_pos = run.index("ExpertAvByListings(query)")
     gate_line = next(l for l in run.splitlines() if "let auto_on = " in l)
-    assert 'contains(skin_block, "Шкурка надета (auto)")' in gate_line
+    # 0.41.0 (B1/№806): решение по мытой копии skin_block (гвард перевязан)
+    assert 'contains(redact(skin_block, "all"), "Шкурка надета (auto)")' in gate_line
     assert "ExpertIsAutomotiveTopic(query) == true" in gate_line
     assert run.index("let auto_on = ") < avby_pos < run.index("let live = ExpertSearchCircles(")
     # не попал в закупочный контур (#336: НЕ shop_engine)

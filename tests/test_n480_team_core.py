@@ -145,7 +145,8 @@ def test_factpack_shared_tavily_transport():
 
 def test_factpack_honest_budget_cause():
     body = _pattern_body(LZ_MLOG, "LZFactpack")
-    assert 'response == "(budget)"' in body
+    # 0.41.0 (B1/№806): Tavily-ответ — untrusted, равенство — ct_eq-гвардом
+    assert 'ct_eq(response, "(budget)")' in body
     assert "дневной бюджет Tavily исчерпан" in body
 
 

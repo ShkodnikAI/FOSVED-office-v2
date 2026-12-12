@@ -65,12 +65,12 @@ pattern VisualWrapWithDisclaimer(text: String) -> String {
 // /generate-image): питон-сторона сама шлёт документ (_tg_send_document,
 // FO-042). Ошибка доставки НЕ ломает генерацию — честно глотается.
 pattern SendVisualDocument(chat_id: String, fpath: String, caption: String) -> String {
-  if chat_id == "" then { return "" }
+  if ct_eq(chat_id, "") then { return "" }
   let body = json_encode({path: fpath, chat_id: to_float(chat_id), caption: caption})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/send-document", body, "application/json", 90.0))
-  if to_string(resp) == "()" then { return "" }
+  if ct_eq(to_string(resp), "()") then { return "" }
   let parsed = TryVal(try parse_json(to_string(resp)))
-  if to_string(parsed) == "()" then { return "" }
+  if ct_eq(to_string(parsed), "()") then { return "" }
   return redact(to_string(json_get(parsed, "status", "")), "all")
 }
 
@@ -78,12 +78,12 @@ pattern SendVisualDocument(chat_id: String, fpath: String, caption: String) -> S
 // Зеркало SendVisualDocument с новым /send-photo (multipart photo + caption).
 // Ошибка доставки НЕ ломает генерацию — вызывающий решает фолбэк.
 pattern SendVisualPhoto(chat_id: String, fpath: String, caption: String) -> String {
-  if chat_id == "" then { return "" }
+  if ct_eq(chat_id, "") then { return "" }
   let body = json_encode({path: fpath, chat_id: to_float(chat_id), caption: caption})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/send-photo", body, "application/json", 90.0))
-  if to_string(resp) == "()" then { return "" }
+  if ct_eq(to_string(resp), "()") then { return "" }
   let parsed = TryVal(try parse_json(to_string(resp)))
-  if to_string(parsed) == "()" then { return "" }
+  if ct_eq(to_string(parsed), "()") then { return "" }
   return redact(to_string(json_get(parsed, "status", "")), "all")
 }
 
@@ -117,11 +117,11 @@ pattern CardCleanLine(raw: String) -> String {
 // Число переводится в слово; строка low/medium/high — тоже; пустое — пусто.
 pattern CardConfLabel(raw: String) -> String {
   let s = trim(to_string(raw))
-  if s == "" then { return "" }
+  if ct_eq(s, "") then { return "" }
   let ls = lower(s)
-  if ls == "low" then { return "низкая" }
-  if ls == "medium" then { return "средняя" }
-  if ls == "high" then { return "высокая" }
+  if ct_eq(ls, "low") then { return "низкая" }
+  if ct_eq(ls, "medium") then { return "средняя" }
+  if ct_eq(ls, "high") then { return "высокая" }
   if contains("0123456789.", substring(s, 0.0, 1.0)) then {
     let f = to_float(s)
     if f >= 3.0 then { return "высокая" }
@@ -338,7 +338,7 @@ pattern GenerateAnalysisCardEx(src_type: String, src_id: String, chat_id: String
     let data = json_encode(rows)
   }
 
-  if data == "[]" then { return "Error: source not found" }
+  if ct_eq(data, "[]") then { return "Error: source not found" }
 
   // Parse source data
   let parsed = parse_json(data)
@@ -396,9 +396,9 @@ pattern GenerateAnalysisCardEx(src_type: String, src_id: String, chat_id: String
   let mut kf_text = ""
   let mut kf_prob = ""
   let cs_raw = TryVal(try http_post("http://127.0.0.1:4000/card-summary", json_encode({raw_text: body_text}), "application/json", 120.0))
-  if to_string(cs_raw) != "()" then {
+  if ct_eq(to_string(cs_raw), "()") == false then {
     let cs = TryVal(try parse_json(to_string(cs_raw)))
-    if to_string(cs) != "()" then {
+    if ct_eq(to_string(cs), "()") == false then {
       if redact(to_string(json_get(cs, "status", "")), "all") == "ok" then {
         // дефолт cs: ключа нет → доступ к полям даст дефолты, фолбэк честный
         let sum = json_get(cs, "summary", cs)
@@ -669,7 +669,7 @@ pattern GenerateCompressionVisual(src_type: String, src_id: String, chat_id: Str
     let full_result = to_string(json_get(get(rows, 0.0), "full_result", ""))
   }
 
-  if topic == "" then {
+  if ct_eq(topic, "") then {
     let rows2 = query("SELECT topic, full_result FROM dept_archive WHERE id = ?", [src_id])
     if length(rows2) > 0.0 then {
       let topic = redact(to_string(json_get(get(rows2, 0.0), "topic", "")), "all")
@@ -719,7 +719,7 @@ pattern GenerateCompressionVisual(src_type: String, src_id: String, chat_id: Str
   // #515: PDF верстает python-сторона — движковый html_to_pdf теряет кириллицу
   let output_path = "visuals/compression_" + src_type + "_" + src_id + ".pdf"
   let rendered = RenderSvgPdfViaProxy(output_path, dashboard_svg, 841.89, 595.28)
-  if rendered != "ok" then {
+  if ct_eq(rendered, "ok") == false then {
     let _ = AuditLog("svg_render_fail", "visual", output_path)
     return ""
   }
@@ -747,7 +747,7 @@ pattern GenerateMemorableInfographic(src_type: String, src_id: String, chat_id: 
     let full_result = to_string(json_get(get(rows, 0.0), "full_result", ""))
   }
 
-  if topic == "" then {
+  if ct_eq(topic, "") then {
     let rows2 = query("SELECT topic, full_result FROM dept_archive WHERE id = ?", [src_id])
     if length(rows2) > 0.0 then {
       let topic = redact(to_string(json_get(get(rows2, 0.0), "topic", "")), "all")
@@ -809,7 +809,7 @@ pattern GenerateMemorableInfographic(src_type: String, src_id: String, chat_id: 
   // #515: PDF верстает python-сторона — движковый html_to_pdf теряет кириллицу
   let output_path = "visuals/infographic_" + src_type + "_" + src_id + ".pdf"
   let rendered = RenderSvgPdfViaProxy(output_path, infographic_svg, 800.0, 500.0)
-  if rendered != "ok" then {
+  if ct_eq(rendered, "ok") == false then {
     let _ = AuditLog("svg_render_fail", "visual", output_path)
     return ""
   }
@@ -877,7 +877,7 @@ pattern GenerateReferenceSheet(entity_type: String, entity_id: String, chat_id: 
   // #515: PDF верстает python-сторона — движковый html_to_pdf теряет кириллицу
   let output_path = "visuals/ref_" + entity_type + "_" + entity_id + ".pdf"
   let rendered = RenderSvgPdfViaProxy(output_path, svg, 595.28, 841.89)
-  if rendered != "ok" then {
+  if ct_eq(rendered, "ok") == false then {
     let _ = AuditLog("svg_render_fail", "visual", output_path)
     return ""
   }
@@ -904,7 +904,7 @@ pattern GeneratePremiumSpec(src_type: String, src_id: String) -> String {
     let full_result = to_string(json_get(get(rows, 0.0), "full_result", ""))
   }
 
-  if topic == "" then {
+  if ct_eq(topic, "") then {
     let rows2 = query("SELECT topic, full_result FROM dept_archive WHERE id = ?", [src_id])
     if length(rows2) > 0.0 then {
       let topic = redact(to_string(json_get(get(rows2, 0.0), "topic", "")), "all")
@@ -1031,12 +1031,12 @@ pattern RenderCardPdfViaProxy(fpath: String, badge: String, topic: String, statu
   // #543 A.1: палитра передаётся полями card; поле цвета вердикта названо
   // verdict_c — имя verdict из наряда занято ТЕКСТОМ вердикта (коллизия),
   // отклонение зафиксировано в отчёте #543.
-  if fpath == "" then { return "" }
+  if ct_eq(fpath, "") then { return "" }
   let body = json_encode({path: fpath, card: {badge: badge, topic: topic, status: status, confidence: confidence, created_at: created_at, verdict: verdict, theses: theses, probs: probs, domains: domains, check_date: check_date, terms: terms, accent: accent, ink: ink, paper: paper, dim: dim, rule: rule, title: title, heading: heading, verdict_c: verdict_c}})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/render-card-pdf", body, "application/json", 90.0))
-  if to_string(resp) == "()" then { return "" }
+  if ct_eq(to_string(resp), "()") then { return "" }
   let parsed = TryVal(try parse_json(to_string(resp)))
-  if to_string(parsed) == "()" then { return "" }
+  if ct_eq(to_string(parsed), "()") then { return "" }
   if redact(to_string(json_get(parsed, "status", "")), "all") == "ok" then { return "ok" }
   return ""
 }
@@ -1046,12 +1046,12 @@ pattern RenderCardPdfViaProxy(fpath: String, badge: String, topic: String, statu
 // MuPDF открывает SVG как документ и конвертирует в PDF с юникодом.
 // Честный отказ: не ok — PDF не создан, в чат не уходит (как в карточке #499).
 pattern RenderSvgPdfViaProxy(fpath: String, svg: String, width: Float, height: Float) -> String {
-  if fpath == "" then { return "" }
+  if ct_eq(fpath, "") then { return "" }
   let body = json_encode({path: fpath, svg: svg, width: width, height: height})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/render-svg-pdf", body, "application/json", 90.0))
-  if to_string(resp) == "()" then { return "" }
+  if ct_eq(to_string(resp), "()") then { return "" }
   let parsed = TryVal(try parse_json(to_string(resp)))
-  if to_string(parsed) == "()" then { return "" }
+  if ct_eq(to_string(parsed), "()") then { return "" }
   if redact(to_string(json_get(parsed, "status", "")), "all") == "ok" then { return "ok" }
   return ""
 }
@@ -1060,12 +1060,12 @@ pattern RenderSvgPdfViaProxy(fpath: String, svg: String, width: Float, height: F
 // Возвращает «ok» или причину сбоя (уходит в audit card_png_fallback);
 // python-сторона рендерит 1080×1350 и хранит те же гейты (422 пустое тело).
 pattern RenderCardPngViaProxy(fpath: String, card_json: String) -> String {
-  if fpath == "" then { return "" }
+  if ct_eq(fpath, "") then { return "" }
   let body = "{\"path\": " + json_encode(fpath) + ", \"card\": " + card_json + "}"
   let resp = TryVal(try http_post("http://127.0.0.1:4000/render-card-png", body, "application/json", 90.0))
-  if to_string(resp) == "()" then { return "сбой вызова /render-card-png" }
+  if ct_eq(to_string(resp), "()") then { return "сбой вызова /render-card-png" }
   let parsed = TryVal(try parse_json(to_string(resp)))
-  if to_string(parsed) == "()" then { return "ответ /render-card-png не разобран" }
+  if ct_eq(to_string(parsed), "()") then { return "ответ /render-card-png не разобран" }
   if redact(to_string(json_get(parsed, "status", "")), "all") == "ok" then { return "ok" }
   return substring(redact(to_string(json_get(parsed, "error", "сбой рендера")), "all"), 0.0, 140.0)
 }
@@ -1074,7 +1074,7 @@ pattern RenderCardPngViaProxy(fpath: String, card_json: String) -> String {
 // Вызывается из SendReport (dept/miniapp.mlog) для аналитических отделов.
 // Fire-and-forget по контракту: вызывающий оборачивает в TryVal(try ...).
 pattern VisualAutoCardFromReport(dept: String, doc_id: String, chat_id: String) -> String {
-  if doc_id == "" then { return "" }
+  if ct_eq(doc_id, "") then { return "" }
   // #673: настоящий отдел уходит в подвал карточки («Отдел …»)
   let result = GenerateAnalysisCardEx("report", doc_id, chat_id, dept)
   let _ = AuditLog("visual_auto_hook", "visual", "dept=" + dept + " doc=" + doc_id + " result=" + substring(result, 0.0, 80.0))
@@ -1096,19 +1096,19 @@ pattern VisualAutoDetectSource(src_id: String) -> String {
 
 // Текущие дефолты генераторов (canvas и палитра сняты с кода, не выдуманы)
 pattern VisualTemplateInfo(vtype: String) -> String {
-  if vtype == "card" then {
+  if ct_eq(vtype, "card") then {
     return "Template: card (Type 3)\nCanvas: 360×504\nПалитра: authority/light\nГенератор: GenerateAnalysisCard"
   }
-  if vtype == "compression" then {
+  if ct_eq(vtype, "compression") then {
     return "Template: compression (Type 1)\nCanvas: 841.89×595.28 (A4 landscape)\nПалитра: energy/light\nГенератор: GenerateCompressionVisual"
   }
-  if vtype == "memorable" then {
+  if ct_eq(vtype, "memorable") then {
     return "Template: memorable (Type 2)\nCanvas: 800×500\nПалитра: energy/light\nГенератор: GenerateMemorableInfographic"
   }
-  if vtype == "reference" then {
+  if ct_eq(vtype, "reference") then {
     return "Template: reference (Type 4)\nCanvas: 595.28×841.89 (A4 portrait)\nПалитра: authority/light\nГенератор: GenerateReferenceSheet"
   }
-  if vtype == "spec" then {
+  if ct_eq(vtype, "spec") then {
     return "Template: premium spec (Type 5)\nФормат: JSON 2400×3000 (Midjourney + Figma)\nПалитра: energy/light\nГенератор: GeneratePremiumSpec"
   }
   return "Неизвестный тип: " + vtype + ". Типы: card | compression | memorable | reference | spec"
@@ -1154,8 +1154,11 @@ pattern VisualRecallTest(visual_id: String) -> String {
 // ═══════════════════════════════════════════════════════════════════════
 
 pattern HandleVisual(query: String, chat_id: String) -> String {
-  let q = lower(query)
-  let t = trim(query)
+  // 0.41.0 (B1/№806): вход владельца — public-untrusted; мойка биндингов у
+  // источника деклассифицирует все решения по q/t ниже (команды-токены и
+  // id «all»-мойкой не искажаются — probe B1)
+  let q = redact(lower(query), "all")
+  let t = redact(trim(query), "all")
 
   // ── naryad #379: 8 слэш-команд из промпта отдела (раньше были keyword-only) ──
 
@@ -1292,8 +1295,9 @@ pattern HandleVisual(query: String, chat_id: String) -> String {
   if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
   let reply = to_string(llm_result)
   // ── LLM-Verifier: visualization quality ──
-  let visv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Visual clarity: Is the recommended visualization type appropriate for the data? Data accuracy: Would the suggested chart/graph represent data faithfully? Composition: Are layout, color, and hierarchy well-considered?"])))
-  if to_string(visv_resp) != "()" and contains(to_string(visv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let visv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Visual clarity: Is the recommended visualization type appropriate for the data? Data accuracy: Would the suggested chart/graph represent data faithfully? Composition: Are layout, color, and hierarchy well-considered?"])))), "all")
+  if ct_eq(visv_resp, "()") == false and contains(visv_resp, "error") == false then {
     let visv_parsed = TryVal(try parse_json(visv_resp))
     let visv_score = to_float(TryVal(try json_get(visv_parsed, "result", "0.5")))
     let _ = AuditLog("visual_verify_score", dept, "score=" + to_string(visv_score))

@@ -53,7 +53,7 @@ pattern TeamSkills() -> String {
 // честной строкой, промпту нельзя. Собственный отдел исключён.
 pattern TeamCoworkersBrief(dept: String) -> String {
   let arr = parse_json(TeamSkills())
-  if to_string(arr) == "()" then { return "" }
+  if ct_eq(to_string(arr), "()") then { return "" }
   let count = length(arr)
   let mut out = "=== Коллеги и их навыки (командная работа, ADR-0016) ==="
   let mut i = 0.0
@@ -72,7 +72,7 @@ pattern TeamCoworkersBrief(dept: String) -> String {
 // ── Реестровые вспомогательные ───────────────────────────────────────
 pattern TeamIsRegistered(dept: String) -> Bool {
   let arr = parse_json(TeamSkills())
-  if to_string(arr) == "()" then { return false }
+  if ct_eq(to_string(arr), "()") then { return false }
   let count = length(arr)
   let mut i = 0.0
   while i < count {
@@ -85,7 +85,7 @@ pattern TeamIsRegistered(dept: String) -> Bool {
 
 pattern TeamSkillCost(to_dept: String, skill: String) -> Float {
   let arr = parse_json(TeamSkills())
-  if to_string(arr) == "()" then { return 0.0 }
+  if ct_eq(to_string(arr), "()") then { return 0.0 }
   let count = length(arr)
   let mut i = 0.0
   while i < count {
@@ -109,9 +109,9 @@ pattern TeamBudgetReset() -> String {
 
 pattern TeamBudgetUsed() -> Float {
   let v = kv_get("team_budget_consults")
-  if v == "" then { return 0.0 }
+  if ct_eq(v, "") then { return 0.0 }
   let j = parse_json(v)
-  if to_string(j) == "()" then { return 0.0 }
+  if ct_eq(to_string(j), "()") then { return 0.0 }
   let ts = to_float(json_get(j, "ts", 0.0))
   if to_float(now()) - ts > 600.0 then { return 0.0 }
   return to_float(json_get(j, "used", 0.0))
@@ -126,9 +126,9 @@ pattern TeamBudgetCharge() -> Float {
 // ── Бюджет вызовов LLM (начисление по стоимости навыка из реестра) ───
 pattern TeamLLMUsed() -> Float {
   let v = kv_get("team_budget_llm")
-  if v == "" then { return 0.0 }
+  if ct_eq(v, "") then { return 0.0 }
   let j = parse_json(v)
-  if to_string(j) == "()" then { return 0.0 }
+  if ct_eq(to_string(j), "()") then { return 0.0 }
   let ts = to_float(json_get(j, "ts", 0.0))
   if to_float(now()) - ts > 600.0 then { return 0.0 }
   return to_float(json_get(j, "used", 0.0))
@@ -153,9 +153,9 @@ pattern TeamStackEnd() -> String {
 
 pattern TeamStackActive() -> Bool {
   let v = kv_get("team_consult_stack")
-  if v == "" then { return false }
+  if ct_eq(v, "") then { return false }
   let j = parse_json(v)
-  if to_string(j) == "()" then { return false }
+  if ct_eq(to_string(j), "()") then { return false }
   let ts = to_float(json_get(j, "ts", 0.0))
   return to_float(now()) - ts <= 300.0
 }
@@ -177,9 +177,9 @@ pattern TeamQuietEnd() -> String {
 
 pattern TeamIsQuiet() -> Bool {
   let v = kv_get("team_quiet")
-  if v == "" then { return false }
+  if ct_eq(v, "") then { return false }
   let j = parse_json(v)
-  if to_string(j) == "()" then { return false }
+  if ct_eq(to_string(j), "()") then { return false }
   let ts = to_float(json_get(j, "ts", 0.0))
   return to_float(now()) - ts <= 300.0
 }
@@ -203,9 +203,9 @@ pattern TeamCacheStore(to_dept: String, skill: String, question: String, answer:
 pattern TeamCacheLookup(to_dept: String, skill: String, question: String) -> String {
   let key = "team_consult_cache|" + to_dept + "|" + skill + "|" + TeamNormQuestion(question)
   let v = kv_get(key)
-  if v == "" then { return "" }
+  if ct_eq(v, "") then { return "" }
   let j = parse_json(v)
-  if to_string(j) == "()" then { return "" }
+  if ct_eq(to_string(j), "()") then { return "" }
   let ts = to_float(json_get(j, "ts", 0.0))
   if to_float(now()) - ts > 1800.0 then { return "" }
   return to_string(json_get(j, "answer", ""))
@@ -245,7 +245,7 @@ pattern TeamIsNumberish(s: String) -> Bool {
 
 pattern TeamEnvCount(name: String, default: Float) -> Float {
   let raw = trim(env_or(name, ""))
-  if raw == "" then { return default }
+  if ct_eq(raw, "") then { return default }
   if TeamIsNumberish(raw) == false then { return default }
   return to_float(raw)
 }
@@ -260,8 +260,9 @@ pattern TeamConsult(from_dept: String, to_dept: String, skill: String, question:
     let _ = try AuditLog("team_consult", from_dept, "status=refused reason=depth to=" + to_dept + " skill=" + skill)
     return "(консультация отклонена: глубина 1 исчерпана — консультируемый не консультирует дальше)"
   }
-  let cached = TeamCacheLookup(to_dept, skill, question)
-  if cached != "" then {
+  // 0.41.0 (B1/№806): кэш-lookup (kv) — untrusted; мойка биндинга у источника
+  let cached = redact(TeamCacheLookup(to_dept, skill, question), "all")
+  if ct_eq(cached, "") == false then {
     let _ = try AuditLog("team_consult", from_dept, "status=cache_hit to=" + to_dept + " skill=" + skill)
     return cached
   }
@@ -285,7 +286,8 @@ pattern TeamConsult(from_dept: String, to_dept: String, skill: String, question:
   }
   let _ = TeamQuietBegin(from_dept, to_dept, skill)
   let _ = TeamStackBegin(from_dept, to_dept, skill)
-  let body = TeamRunSkill(to_dept, skill, question)
+  // 0.41.0 (B1/№806): результат навыка коллеги — untrusted; мойка биндинга
+  let body = redact(TeamRunSkill(to_dept, skill, question), "all")
   let _ = TeamStackEnd()
   let _ = TeamQuietEnd()
   if body == "" then {
@@ -326,14 +328,14 @@ pattern TeamNeedsMap(from_dept: String, query: String) -> String {
 // TeamConsult (бюджет и кэш — общий шов). Пустая карта — пустой блок.
 pattern TeamAutoConsult(from_dept: String, query: String) -> String {
   let map = trim(TeamNeedsMap(from_dept, query))
-  if map == "" then { return "" }
+  if ct_eq(map, "") then { return "" }
   let lines = split(map, "\n")
   let count = length(lines)
   let mut block = ""
   let mut i = 0.0
   while i < count {
     let line = trim(to_string(get(lines, i)))
-    if line != "" then {
+    if ct_eq(line, "") == false then {
       let sep = index_of(line, "|")
       if sep >= 0.0 then {
         let to_dept = trim(substring(line, 0.0, sep))
@@ -344,7 +346,7 @@ pattern TeamAutoConsult(from_dept: String, query: String) -> String {
     }
     let i = i + 1.0
   }
-  if trim(block) == "" then { return "" }
+  if ct_eq(trim(block), "") then { return "" }
   return block
 }
 
@@ -430,9 +432,13 @@ pattern TeamProcessAsks(from_dept: String, reply: String) -> String {
 // "" — второй проход не потребовался/не удался (вызывающий оставит черновик,
 // очищенный от маркеров — TeamStripAsks применён на всех путях).
 pattern TeamSecondPass(dept: String, query: String, context: String, draft: String) -> String {
+  // 0.41.0 (B1/№806): черновик первого прохода — LLM-выхлоп, untrusted;
+  // мойка биндинга у источника (маркеры [ASK: не искажаются)
+  let draft = redact(draft, "all")
   if contains(draft, "[ASK:") == false then { return "" }
   let asks = parse_json(TeamProcessAsks(dept, draft))
-  let n = to_float(json_get(asks, "n", 0.0))
+  // 0.41.0 (B1/№806): числовое решение — по мытому биндингу (форма WebhookBody)
+  let n = to_float(redact(to_string(json_get(asks, "n", 0.0)), "all"))
   if n <= 0.0 then { return TeamStripAsks(draft) }
   let clean = to_string(json_get(asks, "clean", ""))
   let consults = to_string(json_get(asks, "consults", ""))
@@ -473,65 +479,65 @@ pattern TeamFooterFromBlock(block: String) -> String {
 // построению. Падение навыка — честный отказ вызывающему (TeamConsult).
 pattern TeamRunSkill(to_dept: String, skill: String, question: String) -> String {
   let mut body = ""
-  if to_dept == "lz" and skill == "factpack" then {
+  if ct_eq(to_dept, "lz") and ct_eq(skill, "factpack") then {
     let r = try LZFactpack(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   if to_dept == "lz" and skill == "tech_scan" then {
     let r = try LZTechScan(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
-  if to_dept == "osp" and skill == "forecast" then {
+  if ct_eq(to_dept, "osp") and ct_eq(skill, "forecast") then {
     let r = try OSPForecast(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   if to_dept == "osp" and skill == "cross_country" then {
     let r = try OSPCrossCountry(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
-  if to_dept == "expert" and skill == "brief" then {
+  if ct_eq(to_dept, "expert") and ct_eq(skill, "brief") then {
     let r = try ExpertBrief(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   if to_dept == "finance" and skill == "calc" then {
     let r = try FinanceCalc(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
-  if to_dept == "legal" and skill == "legal_check" then {
+  if ct_eq(to_dept, "legal") and ct_eq(skill, "legal_check") then {
     let r = try LegalCheck(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   if to_dept == "marketing" and skill == "audience" then {
     let r = try MarketingAudience(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
-  if to_dept == "design" and skill == "ux_review" then {
+  if ct_eq(to_dept, "design") and ct_eq(skill, "ux_review") then {
     let r = try DesignUxReview(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   if to_dept == "dev" and skill == "tech_estimate" then {
     let r = try DevTechEstimate(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
-  if to_dept == "qa" and skill == "risk_review" then {
+  if ct_eq(to_dept, "qa") and ct_eq(skill, "risk_review") then {
     let r = try QaRiskReview(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   if to_dept == "engineering" and skill == "feasibility" then {
     let r = try EngineeringFeasibility(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
-  if to_dept == "visual" and skill == "visualize" then {
+  if ct_eq(to_dept, "visual") and ct_eq(skill, "visualize") then {
     let r = try VisualDeptVisualize(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   if to_dept == "kavalnya" and skill == "methodology_review" then {
     let r = try KavalnyaMethodologyReview(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
-  if to_dept == "admin" and skill == "system_status" then {
+  if ct_eq(to_dept, "admin") and ct_eq(skill, "system_status") then {
     let r = try AdminSystemStatus(question)
-    if to_string(r) != "()" then { let body = to_string(r) }
+    if ct_eq(to_string(r), "()") == false then { let body = to_string(r) }
   }
   return body
 }
@@ -786,7 +792,7 @@ pattern TeamBoardInsert(from_dept: String, kind: String, topic: String, tags: St
   let _ = TryVal(try db_execute_with_grant(grant_issue("db:delete:team_board", 3600.0, "once"), "DELETE FROM team_board WHERE expires_at IS NOT NULL AND expires_at < datetime('now')", []))
   if dedupe == 1.0 then {
     let dup = TryVal(try query("SELECT id FROM team_board WHERE from_dept = ?1 AND topic = ?2 AND date(created_at) = date('now') LIMIT 1", [from_dept, topic]))
-    if to_string(dup) != "()" then {
+    if ct_eq(to_string(dup), "()") == false then {
       // №603 B.2: length(dup) напрямую — parse_json(to_string(query())) падал
       if length(dup) > 0.0 then {
         let dup_head = substring(topic, 0.0, 60.0)
@@ -840,9 +846,9 @@ pattern TeamBoardBlock(dept: String) -> String {
     }
     let si = si + 1.0
   }
-  if kinds_json == "[]" then { return "" }
+  if ct_eq(kinds_json, "[]") then { return "" }
   let rows = TryVal(try query("SELECT from_dept, kind, topic, payload, sources FROM team_board WHERE from_dept != 'owner' AND kind IN (SELECT value FROM json_each(?1)) AND (expires_at IS NULL OR expires_at >= datetime('now')) AND created_at >= datetime('now', '-2 days') ORDER BY id DESC LIMIT 8", [kinds_json]))
-  if to_string(rows) == "()" then { return "" }
+  if ct_eq(to_string(rows), "()") then { return "" }
   // №603 B.2: итерация по rows напрямую, без parse_json(to_string(…))
   let count = length(rows)
   if count == 0.0 then { return "" }
@@ -852,7 +858,7 @@ pattern TeamBoardBlock(dept: String) -> String {
     let row = get(rows, i)
     let src = to_string(json_get(row, "sources", ""))
     let line = "[" + to_string(json_get(row, "from_dept", "")) + " / " + to_string(json_get(row, "kind", "")) + "] " + to_string(json_get(row, "topic", "")) + ": " + substring(to_string(json_get(row, "payload", "")), 0.0, 160.0)
-    if src != "" then { let line = line + " (источники: " + src + ")" }
+    if ct_eq(src, "") == false then { let line = line + " (источники: " + src + ")" }
     if out == "" then { let out = substring(line, 0.0, 200.0) } else { let out = out + "\n" + substring(line, 0.0, 200.0) }
     let i = i + 1.0
   }
@@ -863,7 +869,7 @@ pattern TeamBoardAdminLine() -> String {
   // A.6 #482: видимость в /admin board — публикации за сутки + подписки.
   let pubs = TryVal(try query("SELECT COUNT(*) AS c FROM team_board WHERE created_at >= datetime('now', '-1 day')", []))
   let n_pub = "0"
-  if to_string(pubs) != "()" then { let n_pub = to_string(json_get(get(pubs, 0), "c", "0")) }
+  if ct_eq(to_string(pubs), "()") == false then { let n_pub = to_string(json_get(get(pubs, 0), "c", "0")) }
   let subs = parse_json(TeamBoardSubscriptions())
   return "Доска команды: публикаций за сутки " + n_pub + ", подписчиков " + to_string(length(subs)) + "; истёкший ttl чистится при каждой публикации; инъекции владельца идут через доску (one-shot)."
 }

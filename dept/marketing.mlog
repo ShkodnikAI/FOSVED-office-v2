@@ -186,7 +186,9 @@ pattern MarketingCampaignsAPI(status: String, limit: Int) -> String {
 
 pattern HandleMarketing(query: String, chat_id: String) -> String {
   let dept = "marketing"
-  let t = lower(query)
+  // 0.41.0 (B1/№806): вход владельца — public-untrusted; мойка биндинга у
+  // источника деклассифицирует решения по t ниже (probe B1: токены не искажаются)
+  let t = redact(lower(query), "all")
 
   // ── Sub-command routing (specific first, general last) ──
   if starts_with(t, "/market-research") then {
@@ -265,8 +267,9 @@ pattern HandleMarketing(query: String, chat_id: String) -> String {
   let reply = reply + "\n\n" + disclaimer_bottom
   let reply = MarketingFinalSafetyCheck(reply)
   // ── LLM-Verifier: marketing analysis quality ──
-  let mkv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Audience specificity: Is the audience segment concrete with named pain/channel? Data-driven: Are claims backed by sources with reliability rating? Anti-patterns: No superlatives, no point estimates without ranges, no guarantees?"])))
-  if to_string(mkv_resp) != "()" and contains(to_string(mkv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let mkv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Audience specificity: Is the audience segment concrete with named pain/channel? Data-driven: Are claims backed by sources with reliability rating? Anti-patterns: No superlatives, no point estimates without ranges, no guarantees?"])))), "all")
+  if ct_eq(mkv_resp, "()") == false and contains(mkv_resp, "error") == false then {
     let mkv_parsed = TryVal(try parse_json(mkv_resp))
     let mkv_score = to_float(TryVal(try json_get(mkv_parsed, "result", "0.5")))
     let _ = AuditLog("marketing_verify_score", dept, "score=" + to_string(mkv_score) + " intent=" + intent)
@@ -315,17 +318,17 @@ pattern BuildMarketingContext(query: String, work_mode: String, chat_id: String)
   // Recent campaigns for context
   let campaigns = query("SELECT id, title, campaign_type, status, forecast_conversion_rate, forecast_cac FROM marketing_campaigns ORDER BY created_at DESC LIMIT 5", [])
 
-  let s_memories = to_string(memories)
+  let s_memories = redact(to_string(memories), "all")
   if s_memories == "()" then { let s_memories = "" }
-  let s_corrections = to_string(corrections)
+  let s_corrections = redact(to_string(corrections), "all")
   if s_corrections == "()" then { let s_corrections = "" }
-  let s_dialog = to_string(dialog)
+  let s_dialog = redact(to_string(dialog), "all")
   if s_dialog == "()" then { let s_dialog = "" }
-  let s_facts = to_string(facts)
+  let s_facts = redact(to_string(facts), "all")
   if s_facts == "()" then { let s_facts = "" }
-  let s_now = to_string(now_info)
+  let s_now = redact(to_string(now_info), "all")
   if s_now == "()" then { let s_now = "" }
-  let s_skills = to_string(skills)
+  let s_skills = redact(to_string(skills), "all")
   if s_skills == "()" then { let s_skills = "" }
 
   let context = profile + "\n\n=== Текущая дата и время ===\n" + s_now
@@ -352,7 +355,7 @@ pattern BuildMarketingContext(query: String, work_mode: String, chat_id: String)
 // (honest-claims, forecast-before-launch, схема marketing_campaigns/marketing_forecasts).
 // Путь в снапшоте остаётся первичным: если пак появится — read_file выиграет.
 pattern MarketingSkillNote(name: String) -> String {
-  if name == "audience-segmentation" then { return "Сегменты — по наблюдаемому поведению, не по догадкам; размер и источник сегмента указываются." }
+  if name == "launch-orchestration" then { return "Лаунч — чеклист: канал, аудитория, прогноз, метрики успеха; без прогноза лаунч не стартует." }
   if name == "forecast-before-launch" then { return "ПРОГНОЗ ДО ЛАУНЧА — дисциплина офиса: forecast (охват/конверсия/CAC) обязателен до запуска кампании (marketing_campaigns.forecast_*), верификация — после." }
   if name == "campaign-verification" then { return "Каждая кампания верифицируется: прогноз vs факт; overoptimistic фиксируется в monthly review." }
   if name == "honest-claims-discipline" then { return "HONEST CLAIMS — конституция отдела: не заявлять непроверяемое; цифры — с источником; без данных — честное «не знаю»." }
@@ -362,7 +365,7 @@ pattern MarketingSkillNote(name: String) -> String {
   if name == "positioning-and-messaging" then { return "Позиционирование — одно проверяемое отличие в одном предложении; месседжи не противоречат honest-claims." }
   if name == "channel-strategy" then { return "Каналы — по данным прошлых кампаний; новый канал — пилот с бюджетным лимитом и прогнозом." }
   if name == "ab-testing-protocol" then { return "A/B: один изменяемый фактор; размер выборки и критерий успеха — до старта; ранняя остановка — только при явной значимости." }
-  if name == "launch-orchestration" then { return "Лаунч — чеклист: канал, аудитория, прогноз, метрики успеха; без прогноза лаунч не стартует." }
+  if name == "audience-segmentation" then { return "Сегменты — по наблюдаемому поведению, не по догадкам; размер и источник сегмента указываются." }
   return ""
 }
 
@@ -653,8 +656,8 @@ pattern MarketingScore(chat_id: String) -> String {
     let raw_conv = to_float(to_string(json_get(get(acc_rows, 0.0), "avg_conv", "0")))
     let raw_cac = to_float(to_string(json_get(get(acc_rows, 0.0), "avg_cac", "0")))
     let raw_n = to_float(to_string(json_get(get(acc_rows, 0.0), "n", "0")))
-    if to_string(raw_conv) != "null" then { let avg_conv = to_string(raw_conv) + "%" }
-    if to_string(raw_cac) != "null" then { let avg_cac = to_string(raw_cac) + "%" }
+    if ct_eq(to_string(raw_conv), "null") == false then { let avg_conv = to_string(raw_conv) + "%" }
+    if ct_eq(to_string(raw_cac), "null") == false then { let avg_cac = to_string(raw_cac) + "%" }
     let total_verified = raw_n
   }
 
@@ -707,8 +710,8 @@ pattern SetProductContext(chat_id: String, text: String) -> String {
 // FOIP-003.10: Get product context for marketing responses
 pattern GetProductContext(chat_id: String) -> String {
   let pc = kv_get("product_context:" + chat_id)
-  if pc == "" then { let pc = kv_get("product_context:default") }
-  if to_string(pc) == "()" then { return "" }
+  if ct_eq(pc, "") then { let pc = kv_get("product_context:default") }
+  if ct_eq(to_string(pc), "()") then { return "" }
   return pc
 }
 
@@ -795,7 +798,7 @@ pattern MarketingDailyCheck() -> String {
       let i = i + 1.0
     }
   }
-  if alerts == "" then { let alerts = "✅ No campaigns due verification." }
+  if ct_eq(alerts, "") then { let alerts = "✅ No campaigns due verification." }
   let _ = AuditLog("marketing_daily", "marketing", "due_verify=" + to_string(length(due)))
   return alerts
 }

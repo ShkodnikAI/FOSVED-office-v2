@@ -139,7 +139,8 @@ def test_expert_footer_honest():
     # гвард следит за новым домом честного поведения, не за старым паттерном.
     assert 'contains(context, "=== Live Search")' in footer
     pipeline = _pattern_body(EXPERT_MLOG, "ExpertRunReport")
-    assert 'if length(live) > 0.0 then {' in pipeline, \
+    # 0.41.0 (B1/№806): length на немытом untrusted — флаг; мойка у источника
+    assert 'if length(redact(live, "all")) > 0.0 then {' in pipeline, \
         "live-секция обязана добавляться только при непустом live (пустой live == отказ Tavily)"
     # отказ-путь ExpertTavilySearch возвращает "" (не текст-заглушку)
     search = _pattern_body(EXPERT_MLOG, "ExpertTavilySearch")

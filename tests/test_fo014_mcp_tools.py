@@ -312,9 +312,12 @@ flow Main {{ input: String = "" -> T -> output }}
 
 def test_non_allowlisted_server_rejected_by_gate(tmp_path):
     audit = tmp_path / "audit.log"
+    # 0.41.0 (B1/№806): выхлоп Main несёт untrusted-метку mcp_call — мойка
+    # у источника (артефакт окна, не предмет этого теста — гейт allowlist
+    # проверяется отказом MCP_NOT_ALLOWLISTED при вызове)
     src = """
 pattern T(x: String) -> String {
-  return mcp_call("python3", ["-c", "print(1)"], "x", "{}")
+  return redact(to_string(mcp_call("python3", ["-c", "print(1)"], "x", "{}")), "all")
 }
 flow Main { input: String = "" -> T -> output }
 """

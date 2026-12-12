@@ -89,10 +89,10 @@ pattern AdminGateImmutable(file_path: String) -> String {
 
 pattern AdminGateAutoFix(file_path: String, severity: String) -> String {
   // Returns "ALLOW" only if all conditions met, "DENY" otherwise
-  if AdminGateImmutable(file_path) == "BLOCK" then { return "DENY:immutable" }
+  if ct_eq(AdminGateImmutable(file_path), "BLOCK") then { return "DENY:immutable" }
   if contains(file_path, "app.mlog") then { return "DENY:high_risk_core" }
   if contains(file_path, "webhook") then { return "DENY:webhook_logic" }
-  if severity != "low" then { return "DENY:severity_not_low" }
+  if ct_eq(severity, "low") == false then { return "DENY:severity_not_low" }
   return "ALLOW"
 }
 
@@ -102,22 +102,22 @@ pattern AdminGateNaradTransition(current_status: String, action: String) -> Stri
   // approved → executing
   // executing → done | rolled_back
   // rolled_back → pending (re-open)
-  if current_status == "pending" then {
-    if action == "approve" then { return "approved" }
-    if action == "reject" then { return "rejected" }
+  if ct_eq(current_status, "pending") then {
+    if ct_eq(action, "approve") then { return "approved" }
+    if ct_eq(action, "reject") then { return "rejected" }
     return "DENY"
   }
-  if current_status == "approved" then {
-    if action == "execute" then { return "executing" }
+  if ct_eq(current_status, "approved") then {
+    if ct_eq(action, "execute") then { return "executing" }
     return "DENY"
   }
-  if current_status == "executing" then {
-    if action == "complete" then { return "done" }
-    if action == "rollback" then { return "rolled_back" }
+  if ct_eq(current_status, "executing") then {
+    if ct_eq(action, "complete") then { return "done" }
+    if ct_eq(action, "rollback") then { return "rolled_back" }
     return "DENY"
   }
-  if current_status == "rolled_back" then {
-    if action == "reopen" then { return "pending" }
+  if ct_eq(current_status, "rolled_back") then {
+    if ct_eq(action, "reopen") then { return "pending" }
     return "DENY"
   }
   return "DENY"
@@ -202,8 +202,8 @@ pattern SaveFindings(issues: String) -> String {
       }
 
       // HARD GATE: never save findings about immutable zones
-      if severity != "" then {
-        if AdminGateImmutable(file_path) == "PASS" then {
+      if ct_eq(severity, "") == false then {
+        if ct_eq(AdminGateImmutable(file_path), "PASS") then {
           db_execute("INSERT INTO admin_findings (severity, category, file, issue, fix, status, created_at) VALUES (?1, 'code_audit', ?2, ?3, '', 'open', datetime('now'))", [severity, file_path, issue_text])
           let saved = saved + 1.0
         }
@@ -235,7 +235,7 @@ pattern ImpactAnalysis(file_path: String) -> String {
   if dep_count > 2.0 and dep_count <= 5.0 then { let risk = "medium" }
 
   // HARD GATE: immutable files are always high risk
-  if AdminGateImmutable(file_path) == "BLOCK" then { let risk = "CRITICAL_IMMUTABLE" }
+  if ct_eq(AdminGateImmutable(file_path), "BLOCK") then { let risk = "CRITICAL_IMMUTABLE" }
 
   let result = "Impact Analysis: " + file_path + "\n\n"
   let result = result + "Risk: " + risk + "\n"
@@ -266,26 +266,26 @@ pattern AdminMetricsAnalysis() -> String {
   // №327-класс: решения на данных из БД — через redact (гвард аудита №312)
   let tasks_ok = redact(to_string(TryVal(tr_tasks)), "all")
   let mut tasks_s = "недоступны (БД)"
-  if tasks_ok != "()" then { tasks_s = tasks_ok }
+  if ct_eq(tasks_ok, "()") == false then { tasks_s = tasks_ok }
   let tr_errors = try query("SELECT dept, error_type, COUNT(*) as cnt FROM error_patterns WHERE created_at > datetime('now', '-24 hours') GROUP BY dept, error_type ORDER BY cnt DESC LIMIT 10", [])
   let errors_ok = redact(to_string(TryVal(tr_errors)), "all")
   let mut errors_s = "недоступны (БД)"
-  if errors_ok != "()" then { errors_s = errors_ok }
+  if ct_eq(errors_ok, "()") == false then { errors_s = errors_ok }
   let tr_cost = try query("SELECT COALESCE(SUM(cost_usd), 0) as total FROM token_usage WHERE created_at > datetime('now', '-24 hours')", [])
   let cost_ok = redact(to_string(TryVal(tr_cost)), "all")
   let mut cost_s = "недоступна (БД)"
-  if cost_ok != "()" then { cost_s = cost_ok }
+  if ct_eq(cost_ok, "()") == false then { cost_s = cost_ok }
 
   let prof_ok = redact(to_string(TryVal(try read_file("library/admin.md"))), "all")
   let mut admin_profile = "(профиль недоступен)"
-  if prof_ok != "()" then { admin_profile = prof_ok }
+  if ct_eq(prof_ok, "()") == false then { admin_profile = prof_ok }
   let disclaimer = AdminDisclaimer()
   let metrics_prompt = "Analyze office metrics for the last 24 hours:\n\nTasks by dept: " + tasks_s + "\n\nErrors: " + errors_s + "\n\nLLM cost: $" + cost_s + "\n\nAnswer:\n1. Which departments are overloaded/idle?\n2. Which errors repeat?\n3. Is spending optimal?\n4. Any departments needing attention?"
 
   let llm_result = redact(to_string(TryVal(try call_llm(disclaimer + "\n\n" + admin_profile, metrics_prompt))), "all")
   // #705 A.4: мёртвый let-фолбэк (внутренний let затенял связку, строка
   // не срабатывала никогда) убран — честный выход один: провайдеры не ответили.
-  if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
+  if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }
   let reply = to_string(llm_result)
 
   let _ = TryVal(try AuditLog("metrics_analysis", "admin", "analysis complete"))
@@ -301,7 +301,7 @@ pattern AdminAutoFix(issues: String) -> String {
   // решение — через redact (№327-класс, гвард аудита №312).
   let prof_ok = redact(to_string(TryVal(try read_file("library/admin.md"))), "all")
   let mut admin_profile = "(профиль недоступен)"
-  if prof_ok != "()" then { admin_profile = prof_ok }
+  if ct_eq(prof_ok, "()") == false then { admin_profile = prof_ok }
   let disclaimer = AdminDisclaimer()
 
   let fix_prompt = disclaimer + "\n\nFrom these issues select ONLY those that:\n- severity = low\n- Do NOT touch app.mlog\n- Do NOT touch webhook logic\n- Do NOT touch audit_log, lockdown, bin/mlog\n- Change < 10 lines\n- Type: dead code, typo, unused import\n\nFor each: FILE:path\nACTION:planned\nEND_FIX\n\nIf nothing fits, answer NONE."
@@ -310,7 +310,7 @@ pattern AdminAutoFix(issues: String) -> String {
   // #705 A.4: мёртвый let-фолбэк убран (см. AdminMetricsAnalysis); разбор
   // плана — в отдельном паттерне AdminParseAutofixPlan (чистая строковая
   // логика, тестируется прямо в mlog test).
-  if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
+  if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }
   let plan = to_string(llm_result)
 
   let fixes_applied = AdminParseAutofixPlan(plan)
@@ -366,14 +366,14 @@ pattern AdminProposals() -> String {
   // — через redact (№327-класс, гвард аудита №312).
   let prof_ok = redact(to_string(TryVal(try read_file("library/admin.md"))), "all")
   let mut admin_profile = "(профиль недоступен)"
-  if prof_ok != "()" then { admin_profile = prof_ok }
+  if ct_eq(prof_ok, "()") == false then { admin_profile = prof_ok }
   let disclaimer = AdminDisclaimer()
 
   let proposal_prompt = disclaimer + "\n\nGenerate improvement proposals for the office based on recent activity.\nTypes:\n- NEW_CMD: new command needed (if request pattern repeats)\n- PROMPT_FIX: department prompt needs improvement\n- OPTIMIZE: duplication or inefficiency found\n- DEPRECATE: unused function can be removed\n- NATIVE_MIGRATE: CallLLMProxy references need migration to native call_llm\n\nFormat: TYPE:type\nTITLE:short title\nDESCRIPTION:details\nRISK:low/medium/high\nEND_PROPOSAL\n\nGenerate 2-3 actionable proposals."
 
   let llm_result = redact(to_string(TryVal(try call_llm(admin_profile + "\n\n" + proposal_prompt, "Based on recent office activity, suggest improvements."))), "all")
   // #705 A.4: мёртвый let-фолбэк убран (см. AdminMetricsAnalysis).
-  if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
+  if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }
   let reply = to_string(llm_result)
 
   // Save to admin_proposals table
@@ -381,7 +381,7 @@ pattern AdminProposals() -> String {
   // сбой записи — честная пометка в аудит, ответ возвращается.
   let ins = TryVal(try db_execute("INSERT INTO admin_proposals (content, status, created_at) VALUES (?1, 'pending', datetime('now'))", [reply]))
   let ins_ok = redact(to_string(ins), "all")
-  if ins_ok == "()" then {
+  if ct_eq(ins_ok, "()") then {
     let _ = TryVal(try AuditLog("proposals_save_failed", "admin", "admin_proposals INSERT failed"))
   }
 
@@ -407,11 +407,11 @@ pattern AdminProposals() -> String {
 // в «никогда», ни в «устарели» — он работает, просто не через диалоги.
 pattern AdminDeptSlotActive7d(dept_name: String) -> Float {
   let kk_rows = TryVal(try query("SELECT COUNT(*) AS n FROM kk_questions WHERE dept = ?1 AND asked_at > datetime('now', '-7 days')", [dept_name]))
-  if to_string(kk_rows) != "()" and length(kk_rows) > 0.0 then {
+  if ct_eq(to_string(kk_rows), "()") == false and length(kk_rows) > 0.0 then {
     if to_float(json_get(kk_rows[0], "n", "0")) > 0.0 then { return 1.0 }
   }
   let al_rows = TryVal(try query("SELECT COUNT(*) AS n FROM audit_log WHERE dept = ?1 AND timestamp > datetime('now', '-7 days') AND action LIKE 'kk_%'", [dept_name]))
-  if to_string(al_rows) != "()" and length(al_rows) > 0.0 then {
+  if ct_eq(to_string(al_rows), "()") == false and length(al_rows) > 0.0 then {
     if to_float(json_get(al_rows[0], "n", "0")) > 0.0 then { return 1.0 }
   }
   return 0.0
@@ -427,22 +427,22 @@ pattern AdminCheckStaleDepts() -> String {
     // #720 A.4: отдел с записями своих слотов за 7 дней жив — не «никогда» и не «устарел»
     if AdminDeptSlotActive7d(dept_name) != 1.0 then {
       let rows = TryVal(try query("SELECT last_used_at, use_count, julianday('now') - julianday(last_used_at) as days_ago FROM dept_activity WHERE dept = ?1", [dept_name]))
-      if to_string(rows) == "()" or to_string(rows) == "[]" then {
-        if never_used == "" then { let never_used = dept_name } else { let never_used = never_used + ", " + dept_name }
+      if ct_eq(to_string(rows), "()") or ct_eq(to_string(rows), "[]") then {
+        if ct_eq(never_used, "") then { let never_used = dept_name } else { let never_used = never_used + ", " + dept_name }
       } else {
         let days_ago = to_float(TryVal(try json_get(get(rows, 0.0), "days_ago", "0")))
         if days_ago > stale_days then {
           let entry = dept_name + " (" + to_string(to_int(days_ago)) + " дн.)"
-          if stale_used == "" then { let stale_used = entry } else { let stale_used = stale_used + ", " + entry }
+          if ct_eq(stale_used, "") then { let stale_used = entry } else { let stale_used = stale_used + ", " + entry }
         }
       }
     }
   }
-  if never_used == "" and stale_used == "" then { return "все отделы использовались в последние " + to_string(to_int(stale_days)) + " дней" }
-  if never_used != "" then {
+  if ct_eq(never_used, "") and ct_eq(stale_used, "") then { return "все отделы использовались в последние " + to_string(to_int(stale_days)) + " дней" }
+  if ct_eq(never_used, "") == false then {
     let _ = TryVal(try db_execute("INSERT INTO admin_findings (severity, category, file, issue, fix, status) VALUES (?1, ?2, '', ?3, ?4, ?5)", ["info", "dept_activity", "Ни разу не обращались с момента запуска отслеживания: " + never_used, "Проверить, нужен ли отдел вообще, или просто не было повода обратиться", "open"]))
   }
-  if stale_used != "" then {
+  if ct_eq(stale_used, "") == false then {
     let _ = TryVal(try db_execute("INSERT INTO admin_findings (severity, category, file, issue, fix, status) VALUES (?1, ?2, '', ?3, ?4, ?5)", ["info", "dept_activity", "Не использовались дольше " + to_string(to_int(stale_days)) + " дней: " + stale_used, "Профиль отдела мог устареть без практики — не жёсткая проблема, но стоит взглянуть при следующем аудите", "open"]))
   }
   return "никогда: [" + never_used + "] устарели: [" + stale_used + "]"
@@ -466,7 +466,7 @@ pattern AdminUaToken() -> String {
   // следующей строкой. env() на незаданной переменной бросал [ENV_NOT_FOUND]
   // и ронял ночной цикл; env_or — та же замена, что и в app.mlog:823.
   let s = env_or("INTERNAL_API_TOKEN", "")
-  if s == "" then { return "" }
+  if ct_eq(s, "") then { return "" }
   return substring(to_string(redact(s + ":admin-ua", "hash_only")), 6.0, 22.0)
 }
 
@@ -490,7 +490,7 @@ pattern AdminNightCycle() -> String {
   let tr_scan = try http_get("http://127.0.0.1:4000/admin-ua/scan")
   let mut scan_summary = "Phase 1a: недоступна (" + redact(substring(to_string(TryVal(try to_string(tr_scan.error.message))), 0.0, 120.0), "all") + ")"
   let scan_ok = redact(to_string(TryVal(tr_scan)), "all")
-  if scan_ok != "()" then {
+  if ct_eq(scan_ok, "()") == false then {
     scan_summary = redact(to_string(json_get(parse_json(scan_ok), "summary", "Scanner failed")), "all")
   }
   let report = report + "Phase 1a/7: Scanner\n" + scan_summary + "\n\n"
@@ -499,7 +499,7 @@ pattern AdminNightCycle() -> String {
   let tr_analyze = try http_get("http://127.0.0.1:4000/admin-ua/analyze")
   let mut analyze_summary = "Phase 1b: недоступна (" + redact(substring(to_string(TryVal(try to_string(tr_analyze.error.message))), 0.0, 120.0), "all") + ")"
   let analyze_ok = redact(to_string(TryVal(tr_analyze)), "all")
-  if analyze_ok != "()" then {
+  if ct_eq(analyze_ok, "()") == false then {
     analyze_summary = redact(to_string(json_get(parse_json(analyze_ok), "summary", "Analyzer failed")), "all")
   }
   let report = report + "Phase 1b/7: Analyzer\n" + analyze_summary + "\n\n"
@@ -517,7 +517,7 @@ pattern AdminNightCycle() -> String {
   // вызов админом защищён); маршрут — для ручного/аварийного прогона.
   let kg_cached = redact(kv_get("admin_last_kg_temporal"), "all")
   let mut graph_summary = ""
-  if kg_cached != "" then {
+  if ct_eq(kg_cached, "") == false then {
     graph_summary = kg_cached + " (итог ночного цикла, без повтора)"
   } else {
     // kv пуст (night-cycle упал до Grapher / старый деплой): честная
@@ -532,7 +532,7 @@ pattern AdminNightCycle() -> String {
   let mut review_summary = "Phase 2: недоступна (" + redact(substring(to_string(TryVal(try to_string(tr_review.error.message))), 0.0, 120.0), "all") + ")"
   let mut health = "?"
   let review_ok = redact(to_string(TryVal(tr_review)), "all")
-  if review_ok != "()" then {
+  if ct_eq(review_ok, "()") == false then {
     review_summary = redact(to_string(json_get(parse_json(review_ok), "summary", "Reviewer failed")), "all")
     health = redact(to_string(json_get(parse_json(review_ok), "health_score", "?")), "all")
   }
@@ -553,7 +553,7 @@ pattern AdminNightCycle() -> String {
   let tr_metrics = try AdminMetricsAnalysis()
   let mut metrics_result = ""
   let mut p3_status = "failed"
-  if to_string(TryVal(tr_metrics)) != "()" then {
+  if ct_eq(to_string(TryVal(tr_metrics)), "()") == false then {
     metrics_result = redact(to_string(TryVal(tr_metrics)), "all")
     p3_status = "ok"
   } else {
@@ -567,7 +567,7 @@ pattern AdminNightCycle() -> String {
   let tr_autofix = try AdminAutoFix(review_summary)
   let mut autofixes = ""
   let mut p4_status = "failed"
-  if to_string(TryVal(tr_autofix)) != "()" then {
+  if ct_eq(to_string(TryVal(tr_autofix)), "()") == false then {
     autofixes = to_string(TryVal(tr_autofix))
     p4_status = "ok"
   } else {
@@ -581,7 +581,7 @@ pattern AdminNightCycle() -> String {
   let tr_proposals = try AdminProposals()
   let mut proposals = ""
   let mut p5_status = "failed"
-  if to_string(TryVal(tr_proposals)) != "()" then {
+  if ct_eq(to_string(TryVal(tr_proposals)), "()") == false then {
     proposals = redact(to_string(TryVal(tr_proposals)), "all")
     p5_status = "ok"
   } else {
@@ -594,7 +594,7 @@ pattern AdminNightCycle() -> String {
   let tr_docs = try http_get("http://127.0.0.1:4000/admin-ua/docs")
   let mut docs_count = "Phase 6: недоступна (" + redact(substring(to_string(TryVal(try to_string(tr_docs.error.message))), 0.0, 120.0), "all") + ")"
   let docs_ok = redact(to_string(TryVal(tr_docs)), "all")
-  if docs_ok != "()" then {
+  if ct_eq(docs_ok, "()") == false then {
     docs_count = redact(to_string(json_get(parse_json(docs_ok), "structure", "")), "all")
   }
   let report = report + "Phase 6/7: Documenter\n" + substring(docs_count, 0, 300) + "\n\n"
@@ -616,7 +616,7 @@ pattern AdminNightCycle() -> String {
   // «database is locked») не роняет цикл; сбой — крошкой в аудит, отчёт
   // всё равно возвращается в NightSlot и пишется им в admin_night_summary.
   let save_res = TryVal(try db_execute("INSERT INTO admin_reports (type, content, duration_sec, created_at) VALUES ('night_cycle', ?1, ?2, datetime('now'))", [report, duration]))
-  if redact(to_string(save_res), "all") == "()" then {
+  if ct_eq(redact(to_string(save_res), "all"), "()") then {
     let _ = TryVal(try AuditLog("night_cycle_save_failed", "admin", "admin_reports INSERT failed"))
   }
 
@@ -647,21 +647,21 @@ pattern AdminStatus() -> String {
   let findings_high = TryVal(try query("SELECT COUNT(*) as cnt FROM admin_findings WHERE status = 'open' AND severity = 'high'", []))
 
   let mut f_open = "0"
-  if to_string(findings_open) != "()" and length(findings_open) > 0.0 then { let f_open = to_string(TryVal(try json_get(findings_open[0], "cnt", "0"))) }
+  if ct_eq(to_string(findings_open), "()") == false and length(findings_open) > 0.0 then { let f_open = to_string(TryVal(try json_get(findings_open[0], "cnt", "0"))) }
   let mut p_pending = "0"
-  if to_string(proposals_pending) != "()" and length(proposals_pending) > 0.0 then { let p_pending = to_string(TryVal(try json_get(proposals_pending[0], "cnt", "0"))) }
+  if ct_eq(to_string(proposals_pending), "()") == false and length(proposals_pending) > 0.0 then { let p_pending = to_string(TryVal(try json_get(proposals_pending[0], "cnt", "0"))) }
   let mut n_pending = "0"
-  if to_string(narads_pending) != "()" and length(narads_pending) > 0.0 then { let n_pending = to_string(TryVal(try json_get(narads_pending[0], "cnt", "0"))) }
+  if ct_eq(to_string(narads_pending), "()") == false and length(narads_pending) > 0.0 then { let n_pending = to_string(TryVal(try json_get(narads_pending[0], "cnt", "0"))) }
   let mut a_today = "0"
-  if to_string(autofixes_today) != "()" and length(autofixes_today) > 0.0 then { let a_today = to_string(TryVal(try json_get(autofixes_today[0], "cnt", "0"))) }
+  if ct_eq(to_string(autofixes_today), "()") == false and length(autofixes_today) > 0.0 then { let a_today = to_string(TryVal(try json_get(autofixes_today[0], "cnt", "0"))) }
   let mut last_n = "never"
-  if to_string(last_night) != "()" and length(last_night) > 0.0 then { let last_n = to_string(TryVal(try json_get(last_night[0], "created_at", "never"))) }
+  if ct_eq(to_string(last_night), "()") == false and length(last_night) > 0.0 then { let last_n = to_string(TryVal(try json_get(last_night[0], "created_at", "never"))) }
   let mut g_nodes = "0"
-  if to_string(graph_nodes) != "()" and length(graph_nodes) > 0.0 then { let g_nodes = to_string(TryVal(try json_get(graph_nodes[0], "cnt", "0"))) }
+  if ct_eq(to_string(graph_nodes), "()") == false and length(graph_nodes) > 0.0 then { let g_nodes = to_string(TryVal(try json_get(graph_nodes[0], "cnt", "0"))) }
   let mut g_edges = "0"
-  if to_string(graph_edges) != "()" and length(graph_edges) > 0.0 then { let g_edges = to_string(TryVal(try json_get(graph_edges[0], "cnt", "0"))) }
+  if ct_eq(to_string(graph_edges), "()") == false and length(graph_edges) > 0.0 then { let g_edges = to_string(TryVal(try json_get(graph_edges[0], "cnt", "0"))) }
   let mut f_high = "0"
-  if to_string(findings_high) != "()" and length(findings_high) > 0.0 then { let f_high = to_string(TryVal(try json_get(findings_high[0], "cnt", "0"))) }
+  if ct_eq(to_string(findings_high), "()") == false and length(findings_high) > 0.0 then { let f_high = to_string(TryVal(try json_get(findings_high[0], "cnt", "0"))) }
 
   let mut msg = "Admin v2.0 — status\n\n"
   let msg = msg + "Graph: " + g_nodes + " nodes, " + g_edges + " edges\n"
@@ -690,8 +690,8 @@ pattern AdminBuild(task: String, chat_id: String) -> String {
   let build_prompt = disclaimer + "\n\nCreate a detailed narad for this office change:\n\n" + task + "\n\nProvide:\n1. Which files to change\n2. What exactly in each file\n3. Risk assessment (low/medium/high)\n4. Rollback plan\n5. Impact: which parts of the system are affected\n\nHARD RULE: Never propose changes to audit_log, lockdown, or bin/mlog."
 
   let llm_result = redact(to_string(TryVal(try call_llm(admin_profile + "\n\n" + build_prompt, task))), "all")
-  if to_string(llm_result) == "()" then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
-  if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
+  if ct_eq(to_string(llm_result), "()") then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }
   let narad_text = to_string(llm_result)
 
   let narad_id = "narad-" + to_string(to_int(now()))
@@ -781,8 +781,8 @@ pattern AdminTour() -> String {
   let tour_prompt = disclaimer + "\n\nGenerate a guided architecture tour of Fosved Office based on scan data.\nStructure:\n1. Overview (total files, lines, departments)\n2. Core: app.mlog and routing\n3. Departments: each dept with patterns count\n4. Infrastructure: proxy, scheduler, utils\n5. Key metrics: graph nodes/edges, health score\n6. Notable: largest files, most connected, potential issues\n\nBe technical, concise, informative."
 
   let llm_result = redact(to_string(TryVal(try call_llm(admin_profile + "\n\n" + tour_prompt, "Scan data:\n" + scan_data))), "all")
-  if to_string(llm_result) == "()" then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
-  if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
+  if ct_eq(to_string(llm_result), "()") then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }
 
   let _ = AuditLog("admin_tour", "admin", "tour done")
   return to_string(llm_result)
@@ -817,7 +817,7 @@ pattern AdminGraph() -> String {
 // ═══════════════════════════════════════════════════════════════════════
 pattern AdminImpact(file_path: String) -> String {
   // HARD GATE: check immutable
-  if AdminGateImmutable(file_path) == "BLOCK" then {
+  if ct_eq(AdminGateImmutable(file_path), "BLOCK") then {
     return "BLOCKED: " + file_path + " is in immutable zone. No impact analysis needed — changes forbidden."
   }
 
@@ -870,7 +870,7 @@ pattern AdminRollback(narad_id: String) -> String {
 
   // Lifecycle gate
   let new_status = AdminGateNaradTransition(current_status, "rollback")
-  if new_status == "DENY" then {
+  if ct_eq(new_status, "DENY") then {
     return "BLOCKED: Cannot rollback narad " + narad_id + " from status '" + current_status + "'"
   }
 
@@ -884,7 +884,7 @@ pattern AdminRollback(narad_id: String) -> String {
 // ═══════════════════════════════════════════════════════════════════════
 pattern AdminReport() -> String {
   let summary = kv_get("admin_night_summary")
-  if summary == "" then {
+  if ct_eq(summary, "") then {
     return "No night report available yet."
   }
   let disclaimer = AdminDisclaimer()
@@ -900,7 +900,7 @@ pattern AdminHealth() -> String {
 
   // 1. DB tables exist?
   let tables_check = TryVal(try query("SELECT name FROM sqlite_master WHERE type='table'", []))
-  if to_string(tables_check) == "()" then {
+  if ct_eq(to_string(tables_check), "()") then {
     let score = score - 3.0
     let issues = issues + "- DB query failed\n"
   }
@@ -910,7 +910,7 @@ pattern AdminHealth() -> String {
   let key_tables = ["dialog_history", "audit_log", "knowledge_graph", "admin_findings", "narads"]
   each kt in key_tables {
     let tr = TryVal(try query("SELECT name FROM sqlite_master WHERE type='table' AND name=?", [kt]))
-    if to_string(tr) != "()" and length(tr) > 0.0 then { let tables_found = tables_found + 1.0 }
+    if ct_eq(to_string(tr), "()") == false and length(tr) > 0.0 then { let tables_found = tables_found + 1.0 }
   }
   if tables_found < 5.0 then {
     let score = score - 2.0
@@ -919,14 +919,14 @@ pattern AdminHealth() -> String {
 
   // 3. Recent audit activity
   let audit_check = TryVal(try query("SELECT COUNT(*) as c FROM audit_log WHERE timestamp > datetime('now', '-1 hour')", []))
-  if to_string(audit_check) == "()" then {
+  if ct_eq(to_string(audit_check), "()") then {
     let score = score - 1.0
     let issues = issues + "- audit_log unreachable\n"
   }
 
   // 4. LLM proxy reachable?
   let proxy_check = redact(to_string(TryVal(try http_get("http://127.0.0.1:4000/health"))), "all")
-  if to_string(proxy_check) == "()" then {
+  if ct_eq(to_string(proxy_check), "()") then {
     let score = score - 2.0
     let issues = issues + "- LLM proxy (port 4000) unreachable\n"
   }
@@ -934,7 +934,7 @@ pattern AdminHealth() -> String {
   // 5. Open findings
   let findings_check = TryVal(try query("SELECT COUNT(*) as c FROM admin_findings WHERE status = 'open'", []))
   let mut open_findings = 0.0
-  if to_string(findings_check) != "()" and length(findings_check) > 0.0 then {
+  if ct_eq(to_string(findings_check), "()") == false and length(findings_check) > 0.0 then {
     let open_findings = to_float(json_get(findings_check[0], "c", "0"))
   }
   if open_findings > 0.0 then {
@@ -945,10 +945,10 @@ pattern AdminHealth() -> String {
   if score < 0.0 then { let score = 0.0 }
 
   let mut proxy_status = "UP"
-  if to_string(proxy_check) == "()" then { let proxy_status = "DOWN" }
+  if ct_eq(to_string(proxy_check), "()") then { let proxy_status = "DOWN" }
 
   let mut health_msg = "Admin health: " + to_string(to_int(score)) + "/10"
-  if issues != "" then {
+  if ct_eq(issues, "") == false then {
     let health_msg = health_msg + "\n\nIssues:\n" + issues
   } else {
     let health_msg = health_msg + " — all systems nominal"
@@ -989,7 +989,7 @@ pattern AdminLogDigest(hours_text: String) -> String {
 
   // error_log: группировка по dept, kind
   let errs = query("SELECT dept, kind, COUNT(*) as c FROM error_log WHERE ts > datetime('now', '-' || ?1 || ' hours') GROUP BY dept, kind ORDER BY c DESC LIMIT 8", [hs])
-  if to_string(errs) != "()" and length(errs) > 0.0 then {
+  if ct_eq(to_string(errs), "()") == false and length(errs) > 0.0 then {
     let out = out + "\nОшибки (error_log):"
     each row in errs {
       let out = out + "\n· " + to_string(json_get(row, "dept", "?")) + "/" + to_string(json_get(row, "kind", "?")) + " × " + to_string(json_get(row, "c", "0"))
@@ -1008,7 +1008,7 @@ pattern AdminLogDigest(hours_text: String) -> String {
   // отложенные queued/skipped, живые процессы) — НЕ ошибки, из выборки
   // исключены (досье #9: pending/dispatched ×7 каждый Админ счёл техдолгом).
   let audits = query("SELECT action, dept, status, COUNT(*) as c FROM audit_log WHERE timestamp > datetime('now', '-' || ?1 || ' hours') AND status IS NOT NULL AND status != 'ok' AND status NOT IN ('pending','dispatched','done','queued','skipped','in_work','running','started','collector_not_implemented') GROUP BY action, dept, status ORDER BY c DESC LIMIT 5", [hs])
-  if to_string(audits) != "()" and length(audits) > 0.0 then {
+  if ct_eq(to_string(audits), "()") == false and length(audits) > 0.0 then {
     let out = out + "\nОтказы и сбои (audit_log):"
     each row in audits {
       let out = out + "\n· " + to_string(json_get(row, "action", "?")) + " (" + to_string(json_get(row, "dept", "?")) + ", status=" + to_string(json_get(row, "status", "?")) + ") × " + to_string(json_get(row, "c", "0"))
@@ -1018,7 +1018,7 @@ pattern AdminLogDigest(hours_text: String) -> String {
     let audit_last = query("SELECT timestamp, action, dept, status, details FROM audit_log WHERE timestamp > datetime('now', '-' || ?1 || ' hours') AND status IS NOT NULL AND status != 'ok' AND status NOT IN ('pending','dispatched','done','queued','skipped','in_work','running','started','collector_not_implemented') ORDER BY id DESC LIMIT 10", [hs])
     each row in audit_last {
       let adetail = redact(substring(to_string(json_get(row, "details", "")), 0.0, 120.0), "all")
-      if adetail != "" then {
+      if ct_eq(adetail, "") == false then {
         let out = out + "\n  [" + substring(to_string(json_get(row, "timestamp", "")), 0.0, 16.0) + " " + to_string(json_get(row, "action", "?")) + " " + to_string(json_get(row, "dept", "?")) + " " + to_string(json_get(row, "status", "?")) + "] " + adetail
       }
     }
@@ -1037,7 +1037,7 @@ pattern AdminLogDigest(hours_text: String) -> String {
 
   // trace_log: чекпоинты со сбоем (не-ошибочные статусы исключены так же)
   let traces = query("SELECT action, dept, status, COUNT(*) as c FROM trace_log WHERE timestamp > datetime('now', '-' || ?1 || ' hours') AND status IS NOT NULL AND status != 'ok' AND status NOT IN ('pending','dispatched','done','queued','skipped','in_work','running','started','collector_not_implemented') GROUP BY action, dept, status ORDER BY c DESC LIMIT 5", [hs])
-  if to_string(traces) != "()" and length(traces) > 0.0 then {
+  if ct_eq(to_string(traces), "()") == false and length(traces) > 0.0 then {
     let out = out + "\nТрейсы со сбоем (trace_log, status != ok):"
     each row in traces {
       let out = out + "\n· " + to_string(json_get(row, "action", "?")) + " (" + to_string(json_get(row, "dept", "?")) + ", status=" + to_string(json_get(row, "status", "?")) + ") × " + to_string(json_get(row, "c", "0"))
@@ -1047,7 +1047,7 @@ pattern AdminLogDigest(hours_text: String) -> String {
     let trace_last = query("SELECT timestamp, action, dept, status, details FROM trace_log WHERE timestamp > datetime('now', '-' || ?1 || ' hours') AND status IS NOT NULL AND status != 'ok' AND status NOT IN ('pending','dispatched','done','queued','skipped','in_work','running','started','collector_not_implemented') ORDER BY id DESC LIMIT 10", [hs])
     each row in trace_last {
       let tdetail = redact(substring(to_string(json_get(row, "details", "")), 0.0, 120.0), "all")
-      if tdetail != "" then {
+      if ct_eq(tdetail, "") == false then {
         let out = out + "\n  [" + substring(to_string(json_get(row, "timestamp", "")), 0.0, 16.0) + " " + to_string(json_get(row, "action", "?")) + " " + to_string(json_get(row, "dept", "?")) + " " + to_string(json_get(row, "status", "?")) + "] " + tdetail
       }
     }
@@ -1058,7 +1058,7 @@ pattern AdminLogDigest(hours_text: String) -> String {
   // отдельный крон не нужен. Слот collect-news: 0 */6 * * * (schedules.mlog),
   // поэтому пауза > 3 ч = половина интервала сбора — уже аномалия.
   let news_stat = query("SELECT COUNT(*) as c, COALESCE(MAX(collected), '') as last FROM news_cache", [hs])
-  if to_string(news_stat) != "()" and length(news_stat) > 0.0 then {
+  if ct_eq(to_string(news_stat), "()") == false and length(news_stat) > 0.0 then {
     let nf_all = to_float(json_get(news_stat[0], "c", "0"))
     let nf_last = to_string(json_get(news_stat[0], "last", ""))
     if nf_all == 0.0 then {
@@ -1066,7 +1066,7 @@ pattern AdminLogDigest(hours_text: String) -> String {
       let found = found + 1.0
     } else {
       let nf_fresh = query("SELECT COUNT(*) as c FROM news_cache WHERE collected > datetime('now', '-3 hours')", [hs])
-      if to_string(nf_fresh) != "()" and length(nf_fresh) > 0.0 then {
+      if ct_eq(to_string(nf_fresh), "()") == false and length(nf_fresh) > 0.0 then {
         if to_float(json_get(nf_fresh[0], "c", "0")) == 0.0 then {
           let out = out + "\nНОВОСТИ: свежих записей (>3 ч) нет — последний сбор: " + substring(nf_last, 0.0, 16.0) + " (слот collect-news не запускался)."
           let found = found + 1.0
@@ -1099,8 +1099,8 @@ pattern HandleAdmin(query: String, chat_id: String) -> String {
   let logs = AdminLogsIfRelevant(query)
   let disclaimer = AdminDisclaimer()
   let llm_result = redact(to_string(TryVal(try call_llm(disclaimer + "\n\nЗАПРЕТ ВЫДУМЫВАТЬ ИНФРАСТРУКТУРУ: не называй пути, сервисы и компоненты, которых нет в контексте. Если данных нет — прямо скажи «в журналах за период записей нет» или «журнал недоступен».\n\n" + context + logs, query))), "all")
-  if to_string(llm_result) == "()" then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
-  if to_string(llm_result) == "()" then { return "Сервис временно недоступен." }
+  if ct_eq(to_string(llm_result), "()") then { let llm_result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(llm_result), "()") then { return "Сервис временно недоступен." }
   let reply = to_string(llm_result)
 
   kv_set("last_model_" + dept, "native-call-llm")
@@ -1131,7 +1131,7 @@ pattern AdminSystemStatus(question: String) -> String {
   let version = "0.28.0"
   let tables = try query("SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table'", [])
   let mut table_count = "недоступно"
-  if to_string(tables) != "()" and length(tables) > 0.0 then {
+  if ct_eq(to_string(tables), "()") == false and length(tables) > 0.0 then {
     let table_count = to_string(json_get(tables[0], "c", "?"))
   }
   return "Статус системы для коллеги: версия mlog " + version + "; таблиц в БД: " + table_count + "; вопрос коллеги: " + question + ". Детальный статус — /admin status у владельца."

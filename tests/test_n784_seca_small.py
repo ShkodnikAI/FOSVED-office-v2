@@ -202,16 +202,22 @@ class BaselineTightened(unittest.TestCase):
         return int(m.group(1))
 
     def test_small_families_zero(self):
+        # окно 0.41.0 (B1/№806): UNTRUSTED_DECISION 307 — фикc-волна 0.41.x;
+        # остальные малые семейства — по-прежнему 0
         for name in (
             "TAINT_PERSISTENCE",
             "HTML_INJECTION",
             "PII_EGRESS_OUTPUT",
             "IRREVERSIBLE_NO_GRANT",
-            "UNTRUSTED_DECISION",
             "UNTRUSTED_FILE_PATH",
             "BACKEND_LICENSE_DISTRIBUTION",
         ):
             self.assertEqual(self._fam(name), 0, f"{name} должен быть 0 в эталоне")
+        # ст.2-продолжение #804, волна 4 (12.12): UD 118 -> 0 — источниковая
+        # мойка ForgeRunScript + верификаторы + Handle*-входы + деп-батч +
+        # бисекционный финал (13 находок до строки)
+        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 0,
+                         "UNTRUSTED_DECISION = 0 после волны 4 #804")
 
     def test_total_matches_family_sum(self):
         fams = [
@@ -230,15 +236,18 @@ class BaselineTightened(unittest.TestCase):
         # :4000/tavily/search; PII 38->5 (артефактный класс call_python,
         # тикет #801), SINK 6->5, UNTRUSTED 9->6. Предыдущее: ст.4b-1
         # 62 -> 53 (швы /int/ + loopback-trust, SECRET_EGRESS 9->0).
-        # ст.4b-3 (#784): 16 -> 8 — UNTRUSTED 6->0 (мойка lz/osint/tts/
-        # tg-send тел + колбек-переменных у источника), SINK 5->3
-        # (LZProv + RouteCandidates отмыты); остаток 8 = артефактные
-        # классы #801: PII 5 (call_python) + SINK 3 (InitDB db-конфиг).
-        self.assertEqual(total, 8, "TOTAL должен быть 8 (ст.4b-3 #784)")
+        # релиз-переход 0.41.0 (07.12): 8 -> 317 — смена ОКНА B1/№806, не
+        # регресс офиса (код не менялся): redact-маски "all" больше не
+        # деклассифицируют untrusted-решения (+307 UNTRUSTED_DECISION),
+        # +2 llm_verifier-egress (ранее за окном). Ребейзлайн
+        # BASELINE_app_mlog.txt + наряд #804 (фикc-волна 0.41.x).
+        # волна 4 #804 (12.12): UD 118->0, UE 2->0; остаток 8 = PII 5 +
+        # SINK 3 (артефакты #801, ст.3-оценка: №1032 статику не чистит)
+        self.assertEqual(total, 8, "TOTAL = 8 после волны 4 #804 (0.41.0)")
 
     def test_untrusted_egress_tightened(self):
-        # ст.2а: 30 -> 14; ст.4b-2: 9 -> 6; ст.4b-3: 6 -> 0 — все
-        # untrusted-тела моются на стоке, колбек-переменные — у источника
+        # ст.4b-3: 6 -> 0; окно 0.41.0: 0 -> 2 (llm_verifier-egress);
+        # волна 4 #804 (12.12): 2 -> 0 — qa seam-мосты (probe-форма волны 1)
         self.assertEqual(self._fam("UNTRUSTED_EGRESS"), 0)
 
     def test_pii_egress_artifact_class(self):
@@ -251,11 +260,10 @@ class BaselineTightened(unittest.TestCase):
         self.assertEqual(self._fam("PII_EGRESS"), 5)
 
     def test_sink_clearance(self):
-        # ст.4b-3: 5 -> 3 — LZProvRecord и RouteCandidatesSlot отмыты
-        # (параметры/источники); остаток 3 = InitDB-класс: литеральный
-        # SQL помечен меткой db-конфига (env DATABASE_URL) — артефакт
-        # моста №391, тикет #801
+        # без изменений через все окна: 3 = InitDB-класс (артефакт #801)
         self.assertEqual(self._fam("SINK_CLEARANCE"), 3)
+        # волна 4 #804 (12.12): UD 118 -> 0 — serve-гейт №523 GREEN
+        self.assertEqual(self._fam("UNTRUSTED_DECISION"), 0)
 
 
 class SharedSinkSanitize(unittest.TestCase):

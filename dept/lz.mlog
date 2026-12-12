@@ -108,7 +108,7 @@ pattern LZGateConfirmations(artifact_id: Int) -> String {
   if length(rows) == 0 then { return "FAIL: artifact not found" }
   let count = to_float(to_string(json_get(get(rows, 0), "confirmation_count", "0")))
   let status = to_string(json_get(get(rows, 0), "status", ""))
-  if status == "confirmed_disruption" then { return "PASS: already confirmed" }
+  if ct_eq(status, "confirmed_disruption") then { return "PASS: already confirmed" }
   if count < 3.0 then { return "FAIL: " + to_string(count) + "/3 confirmations" }
   return "PASS: 3+ confirmations reached"
 }
@@ -119,7 +119,7 @@ pattern LZGateNegativeSignals(artifact_id: Int) -> String {
   let rows = query("SELECT title, hype_cycle_stage, disruption_score FROM knowledge_artifacts WHERE id = ?", [artifact_id])
   if len(rows) == 0 then { return "FAIL: not found" }
   let stage = to_string(json_get(get(rows, 0), "hype_cycle_stage", ""))
-  if stage == "peak" then {
+  if ct_eq(stage, "peak") then {
     // #556 A.4: вызов через шов LZLlm; NONE — устойчиво («NONE.», «NONE — …»)
     let check = redact(LZLlm("Technology at Peak of Inflated Expectations. Check for negative signals (failed POCs, talent exodus, regulatory blocks, cost overruns). Technology: " + to_string(json_get(get(rows, 0), "title", "")) + ". List any negative signals found or say NONE."), "all")
     if to_string(check) == "()" then { let check = "[оценка недоступна — провайдеры модели не ответили]" }
@@ -132,7 +132,7 @@ pattern LZGateNegativeSignals(artifact_id: Int) -> String {
 // Gate 4: Hype narrative must be verified against actual flows
 pattern LZGateHypeVsFlows(technology: String) -> String {
   let result = redact(to_string(TryVal(try call_llm("Compare public narrative about " + technology + " with actual financial/material/talent flows. Are narrative and flows aligned or divergent? Reply ALIGNED or DIVERGENT with brief explanation."))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   if starts_with(result, "DIVERGENT") then { return "WARN: narrative diverges from flows — " + result }
   return "PASS: narrative consistent with flows"
 }
@@ -140,7 +140,7 @@ pattern LZGateHypeVsFlows(technology: String) -> String {
 // Gate 5: Investment implications must be referred to OSP
 pattern LZGateOSPReferral(query: String) -> String {
   let result = redact(to_string(TryVal(try call_llm("Does this query involve investment recommendations or portfolio implications? Query: " + query + " Reply YES or NO."))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   // #556 A.4: устойчивое да — «Yes.», «YES — …» больше не теряются
   if LZYes(result) then {
     // №318: в query — ОДНОСТОРОННИЙ redact-hash секрета (№327/ADR-0161):
@@ -163,7 +163,7 @@ pattern LZGateOSPReferral(query: String) -> String {
 // Gate 7: Single-tech focus must check competing alternatives
 pattern LZGateCompetingCheck(technology: String) -> String {
   let result = redact(to_string(TryVal(try call_llm("Name 2-3 competing alternatives to " + technology + " that solve the same fundamental problem differently. If none exist, reply NONE."))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   if LZNone(result) then { return "PASS: no known alternatives" }
   return "PASS: alternatives identified — " + result
 }
@@ -171,7 +171,7 @@ pattern LZGateCompetingCheck(technology: String) -> String {
 // Gate 8: Every tracked technology assessed for cross-domain potential
 pattern LZGateCrossDomain(technology: String, src_domain: String) -> String {
   let result = redact(to_string(TryVal(try call_llm("Could " + technology + " (currently in " + src_domain + ") have applications in other domains? Name 1-2 cross-domain possibilities or reply NONE."))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   if LZNone(result) then { return "PASS: no cross-domain potential identified" }
   return "PASS: cross-domain potential — " + result
 }
@@ -219,7 +219,9 @@ pattern LZStripCommand(text: String) -> String {
 
 pattern HandleLZ(query: String, chat_id: String) -> String {
   let dept = "lz"
-  let t = lower(query)
+  // 0.41.0 (B1/№806): вход владельца — public-untrusted; мойка биндинга у
+  // источника деклассифицирует решения по t ниже (probe B1: токены не искажаются)
+  let t = redact(lower(query), "all")
   let disclaimer = LZDisclaimer()
 
   // ── Domain-specific scans ──
@@ -347,7 +349,7 @@ pattern HandleLZ(query: String, chat_id: String) -> String {
   // fire-and-forget (таймаут 5с), результат ОСП приходит владельцу отдельно.
   if starts_with(t, "/lz invest") then {
     let q = trim(substring(query, 10.0, length(query)))
-    if q == "" then { return disclaimer + "\nИспользование: /lz invest <тема> — явная пересылка запроса в ОСП для инвестиционного анализа." }
+    if ct_eq(q, "") then { return disclaimer + "\nИспользование: /lz invest <тема> — явная пересылка запроса в ОСП для инвестиционного анализа." }
     TryVal(try http_post("http://127.0.0.1:10001/int/osp-analyze", json_encode({source: "lz", query: q, type: "explicit_invest"}), "application/json", 5.0))
     // TEAM-3 #482 A.4: явная пересылка владельцем — тоже на доску
     let _ = TeamPublish("lz", "alert", q, "[]", "ЛЗ: запрос владельца передан в ОСП для инвестиционного анализа (/lz invest)", "", 48.0)
@@ -378,7 +380,7 @@ pattern HandleLZ(query: String, chat_id: String) -> String {
   // "REFERRED..." / "PASS...". Генерирующий промпт больше НЕ просит модель
   // ставить префикс INVEST_REFERRAL (снят #400: модель решала без строгого
   // критерия — «новинки GitHub» улетали в ОСП, ответ ЛЗ выбрасывался).
-  let ref = LZGateOSPReferral(topic_query)
+  let ref = redact(LZGateOSPReferral(topic_query), "all")
 
   // Для доменов, где важна свежесть (не «вечное» tech-знание) — добираем
   // живой веб-поиск перед синтезом, а не отдаём модель без данных.
@@ -391,11 +393,11 @@ pattern HandleLZ(query: String, chat_id: String) -> String {
   let live = "\n\n" + LZTavilySearch(topic_query, chat_id)
 
   let result = redact(to_string(TryVal(try call_llm("ЛЗ (" + domain + "): работай как разведотдел, не как консультант. Не задавай уточняющих вопросов и не предлагай варианты на выбор — сразу дай оценку на основе того, что реально есть в контексте ниже. Если после этого данных всё равно недостаточно — одной фразой констатируй факт отсутствия данных, без извинений, без эмодзи, без списка вариантов «что я могу сделать».", topic_query + "\nContext: " + context + live))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   // TEAM-2 #481 A.3: маркеры ASK — консультации коллег и второй проход;
   // маркеры не доходят владельцу
   let enhanced = TeamSecondPass(dept, topic_query, context, result)
-  if enhanced != "" then { let result = enhanced }
+  if ct_eq(enhanced, "") == false then { let result = enhanced }
   // ── #400 A.1: пересылка — ДОПОЛНЕНИЕ, не замена ──────────────────────
   // Ответ ЛЗ отдаётся владельцу ВСЕГДА; при срабатывании гейта (единственный
   // триггер) — строка-пометка о фоновой пересылке. Ветка «выбросить ответ,
@@ -407,8 +409,9 @@ pattern HandleLZ(query: String, chat_id: String) -> String {
   }
 
   // ── LLM-Verifier: intelligence quality scoring ──
-  let lzv_resp = TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, result, "Source quality: Are claims grounded in verifiable evidence? Analytical depth: Multiple perspectives and second-order effects? Signal vs noise: Distinguishes emerging signals from noise?"]), "all")))
-  if to_string(lzv_resp) != "()" and contains(to_string(lzv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let lzv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", redact(json_encode([query, result, "Source quality: Are claims grounded in verifiable evidence? Analytical depth: Multiple perspectives and second-order effects? Signal vs noise: Distinguishes emerging signals from noise?"]), "all")))), "all")
+  if ct_eq(lzv_resp, "()") == false and contains(lzv_resp, "error") == false then {
     let lzv_parsed = TryVal(try parse_json(lzv_resp))
     let lzv_score = to_float(TryVal(try json_get(lzv_parsed, "result", "0.5")))
     let _ = AuditLog("lz_verify_score", dept, "score=" + to_string(lzv_score) + " domain=" + domain)
@@ -432,7 +435,7 @@ pattern LZSourcesFooter(context: String, live: String) -> String {
   // провайдеры молчат) — не источники.
   let live_trim = trim(live)
   let mut lines = ""
-  if live_trim != "" and starts_with(live_trim, "[tavily:") == false and starts_with(live_trim, "[оценка недоступна") == false then {
+  if ct_eq(live_trim, "") == false and starts_with(live_trim, "[tavily:") == false and starts_with(live_trim, "[оценка недоступна") == false then {
     let lines = lines + "\n· Живой веб-поиск (Tavily)"
   }
   // «APIscan (тема: …):» — маркер успешного скана (подстрока «APIscan:»
@@ -455,7 +458,7 @@ pattern LZSourcesFooter(context: String, live: String) -> String {
 pattern LZClassifyDomain(query: String) -> String {
   // #556: вызов через шов LZLlm (в батарее — стаб)
   let result = redact(LZLlm("Classify this query into exactly one domain: tech, politics, economics, geopolitics, events. Query: " + query + ". Reply with single word only."), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
 }
 
@@ -468,20 +471,20 @@ pattern LZClassifyDomain(query: String) -> String {
 // /news/freshness — тяжёлым писателям ночи не мешает.
 pattern LZFreshnessBlock(query: String) -> String {
   let resp = TryVal(try http_post("http://127.0.0.1:4000/news/freshness", json_encode({query: query, dept: "lz"}), "application/json"))
-  if to_string(resp) == "()" then { return "" }
+  if ct_eq(to_string(resp), "()") then { return "" }
   let parsed = TryVal(try parse_json(to_string(resp)))
-  if to_string(parsed) == "()" then { return "" }
+  if ct_eq(to_string(parsed), "()") then { return "" }
   let latest = redact(to_string(json_get(parsed, "topic_latest", "")), "all")
   let age = to_string(to_int(to_float(to_string(json_get(parsed, "topic_age_hours", "-1")))))
   let last_collect = redact(to_string(json_get(parsed, "last_collect", "")), "all")
-  let c_age = to_string(to_int(to_float(to_string(json_get(parsed, "collect_age_hours", "-1")))))
+  let c_age = to_string(to_int(to_float(redact(to_string(json_get(parsed, "collect_age_hours", "-1")), "all"))))
   let mut block = "\n\n=== Свежесть кэша новостей ===\n"
   if latest == "" or latest == "()" or latest == "None" then {
     let block = block + "По теме в кэше новостей записей нет.\n"
   } else {
     let block = block + "Данные кэша по теме на: " + latest + " (возраст " + age + " ч).\n"
   }
-  if c_age != "" and to_float(c_age) > 12.0 then {
+  if ct_eq(c_age, "") == false and to_float(c_age) > 12.0 then {
     let block = block + "ВНИМАНИЕ: сбор новостей не работает с " + last_collect + " (последний успешный сбор " + c_age + " ч назад).\n"
   }
   let block = block + "Правило: констатация «данных нет» — только если живой поиск (Tavily ниже) тоже пуст; в этом случае назови возраст кэша и факт поиска. Если сбор новостей не работает — назови, с какого времени."
@@ -509,7 +512,7 @@ pattern BuildLZContext(query: String, domain: String, chat_id: String) -> String
 pattern LZApiScanContext(query: String, domain: String, chat_id: String) -> String {
   if domain != "tech" and domain != "economics" then { return "" }
   let topic = LZExtractTopic(query)
-  if topic == "" then { return "" }
+  if ct_eq(topic, "") then { return "" }
   // Защита от неудачного перевода: если модель-извлекатель не справилась
   // и вернула (или fallback вернул) кириллицу вместо английских ключевых
   // слов — искать этим по arXiv/HN/GitHub бессмысленно, результат будет
@@ -520,9 +523,9 @@ pattern LZApiScanContext(query: String, domain: String, chat_id: String) -> Stri
     return "APIscan: не удалось выделить английские ключевые слова для точного скана (извлечение вернуло нелатинский текст) — arXiv/HN/GitHub пропущены, не искали бы по делу"
   }
   let resp = call_python("lz_sources", "lz_api_scan", json_encode([[topic], 6.0, "lz"]))
-  if to_string(resp) == "()" then { return "" }
+  if ct_eq(to_string(resp), "()") then { return "" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "" }
+  if ct_eq(to_string(parsed), "()") then { return "" }
   let text = redact(to_string(json_get(parsed, "result.text", "")), "all")
   if text == "" then {
     return "APIscan: детерминированный скан (arXiv/HN/GitHub) не нашёл релевантных результатов по теме «" + topic + "»"
@@ -539,7 +542,7 @@ pattern LZGithubUpdates(days_text: String) -> String {
   if d > 30.0 then { let d = 30.0 }
   let ds = to_string(to_int(d))
   let rows = query("SELECT update_id, channel_name, text, date FROM lz_github_updates WHERE date > datetime('now', '-' || ?1 || ' days') ORDER BY date DESC LIMIT 40", [ds])
-  if to_string(rows) == "()" or length(rows) == 0.0 then {
+  if ct_eq(to_string(rows), "()") or length(rows) == 0.0 then {
     return "LZ Daily за " + ds + " дн. ничего не собрал — в lz_github_updates записей за период нет."
   }
   let mut releases = ""
@@ -576,7 +579,7 @@ pattern LZGithubContextIfRelevant(query: String) -> String {
     return ""
   }
   let rows = query("SELECT update_id, channel_name, text, date FROM lz_github_updates ORDER BY date DESC LIMIT 12", [])
-  if to_string(rows) == "()" or length(rows) == 0.0 then { return "" }
+  if ct_eq(to_string(rows), "()") or length(rows) == 0.0 then { return "" }
   let mut out = "LZ Daily (GitHub) — последние реальные записи:\n"
   each row in rows {
     let uid = to_string(json_get(row, "update_id", ""))
@@ -728,11 +731,11 @@ pattern LZStageFromText(text: String) -> String {
     let mut line = rest_raw
     if nl >= 0.0 then { let line = substring(rest_raw, 0.0, nl) }
     let code = lower(trim(line))
-    if code == "trigger" then { return "trigger" }
-    if code == "peak" then { return "peak" }
-    if code == "trough" then { return "trough" }
-    if code == "slope" then { return "slope" }
-    if code == "plateau" then { return "plateau" }
+    if ct_eq(code, "trigger") then { return "trigger" }
+    if ct_eq(code, "peak") then { return "peak" }
+    if ct_eq(code, "trough") then { return "trough" }
+    if ct_eq(code, "slope") then { return "slope" }
+    if ct_eq(code, "plateau") then { return "plateau" }
   }
   return ""
 }
@@ -839,7 +842,7 @@ pattern LZDataMaintain() -> String {
 pattern LZHypeCycleMap(technology: String, chat_id: String) -> String {
   // #556 A.2: добавлено требование формата первой строки — смысловая часть промпта не менялась
   let result = redact(LZLlm("HYPE CYCLE MAPPING for: " + technology + "\n\nClassify onto Gartner hype cycle:\n1. Innovation Trigger — breakthrough generates attention\n2. Peak of Inflated Expectations — overpromotion\n3. Trough of Disillusionment — expectations correct\n4. Slope of Enlightenment — practical use emerges\n5. Plateau of Productivity — mainstream adoption\n\nFIRST LINE of the reply MUST be exactly: STAGE: <trigger|peak|trough|slope|plateau>\nThen provide: stage, evidence, timeline_to_next_stage, investment_implication (buy/sell/wait)"), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   // #556 A.1/A.2: адресация по id; в базе — только код из 5 значений,
   // полный текст ответа остаётся владельцу; не распознано — стадия не меняется
   let domain = LZClassifyDomain(technology)
@@ -866,7 +869,7 @@ pattern LZHypeCycleMap(technology: String, chat_id: String) -> String {
 pattern LZDisruptionScore(technology: String, chat_id: String) -> String {
   // #556 A.3: добавлено требование строки SCORES — смысловая часть промпта не менялась
   let result = redact(LZLlm("DISRUPTION SCORING for: " + technology + "\n\nEvaluate 5 components (0-100 each):\n1. Performance ratio vs incumbent\n2. Cost trajectory\n3. Patent activity concentration\n4. Talent flow signal\n5. VC investment patterns\n\nCompute weighted disruption probability at horizons: 1y, 3y, 5y, 10y.\nStatus: tracking | hot | confirmed_disruption | cooled | failed\n\nFIRST LINE of the reply MUST be exactly: SCORES: 1y=<0-100> 3y=<0-100> 5y=<0-100> 10y=<0-100>"), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   // #556 A.1/A.3: скоры — из ответа модели (доли 0-1), а не жёсткие нули;
   // в knowledge_artifacts.disruption_score — горизонт 3y; строка
   // tracked_technologies создаётся при первой записи; не распознано — не менять
@@ -899,10 +902,10 @@ pattern LZDisruptionScore(technology: String, chat_id: String) -> String {
 // Skill 3: inflection-detection
 pattern LZInflectionDetect(technology: String, chat_id: String) -> String {
   let result = redact(LZLlm("INFLECTION DETECTION for: " + technology + "\n\nWatch for signals:\n1. First non-academic deployments\n2. Regulatory attention signals\n3. Corporate VC entry\n4. Supply chain emergence\n5. Technical standards formation\n6. Talent concentration shift\n\nIs this technology at inflection point? Provide evidence and confidence level."), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   // If inflection detected, escalate to hot
   let check = redact(LZLlm("Is this technology at inflection? Reply YES or NO. Analysis: " + result), "all")
-  if to_string(check) == "()" then { let check = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(check), "()") then { let check = "[оценка недоступна — провайдеры модели не ответили]" }
   // #556 A.4: устойчивый да/нет — «Yes.», «YES — …», «да» срабатывают
   // (раньше строгое сравнение с YES молча теряло алерт в ОСП)
   if LZYes(check) then {
@@ -928,7 +931,7 @@ pattern LZInflectionDetect(technology: String, chat_id: String) -> String {
 // Skill 4: technology-OOB
 pattern LZOrderOfBattle(technology: String, chat_id: String) -> String {
   let result = redact(to_string(TryVal(try call_llm("TECHNOLOGY ORDER OF BATTLE for: " + technology + "\n\nCompare competing actors' capabilities:\n1. Compute capacity\n2. Talent concentration\n3. Data access\n4. Capital resources\n5. IP position (patents)\n6. Manufacturing capability\n7. Regulatory environment\n8. Time-to-market\n\nWho has structural advantage? Who can catch up? Who is structurally disadvantaged?"))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   db_execute("UPDATE tracked_technologies SET oob_data = ?, updated_at = datetime('now') WHERE id = ?", [result, LZTechRowId(LZArtifactId(technology, LZClassifyDomain(technology)), technology)])
   return "⚔️ OOB: " + technology + "\n" + result
 }
@@ -936,7 +939,7 @@ pattern LZOrderOfBattle(technology: String, chat_id: String) -> String {
 // Skill 5: cross-domain-transfer
 pattern LZCrossDomainTransfer(query: String, chat_id: String) -> String {
   let result = redact(to_string(TryVal(try call_llm("CROSS-DOMAIN TRANSFER analysis for: " + query + "\n\nIdentify technologies from one domain applicable in another.\nLook for:\n1. Core capability applicable elsewhere\n2. Unrecognized applicability\n3. Revenue potential in target domain\n4. Barriers to transfer\n5. Historical precedents (mRNA→cancer, ML→finance, Li-ion→EVs)"))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return "🔀 Cross-Domain: " + query + "\n" + result
 }
 
@@ -1009,17 +1012,17 @@ pattern LZTavilySearch(query: String, chat_id: String) -> String {
   // (там уже чистый запрос — идемпотентная чистка без изменений), и из
   // общего пути. В Tavily уходит смысловая часть, не команда.
   let q = LZStripCommand(query)
-  if q == "" then { return "[tavily: пустой запрос после снятия префикса — тема не задана]" }
+  if ct_eq(q, "") then { return "[tavily: пустой запрос после снятия префикса — тема не задана]" }
   let response = TavilySearch(q, "lz")
-  if response == "()" then { return "[tavily: сеть недоступна или ключ не задан — см. /lz/diagnose]" }
+  if ct_eq(response, "()") then { return "[tavily: сеть недоступна или ключ не задан — см. /lz/diagnose]" }
   // #474 A.3: общий бюджетный шов — исчерпание дневного бюджета честно
   // попадает в Live-подсказку, модель не принимает тишину за «данных нет в принципе».
-  if response == "(budget)" then { return "[tavily: дневной бюджет Tavily исчерпан — поиск не выполнялся]" }
+  if ct_eq(response, "(budget)") then { return "[tavily: дневной бюджет Tavily исчерпан — поиск не выполнялся]" }
   // #427 A.2: пустая выдача — не источник, подвал её не покажет (маркер-строка).
   let parsed_resp = TryVal(try parse_json(response))
-  if to_string(parsed_resp) != "()" then {
-    let results = json_get(parsed_resp, "results")
-    if to_string(results) == "()" or length(results) == 0.0 then {
+  if ct_eq(to_string(parsed_resp), "()") == false then {
+    let results = redact(to_string(json_get(parsed_resp, "results")), "all")
+    if ct_eq(to_string(results), "()") or length(results) == 0.0 then {
       return "[tavily: релевантных результатов нет]"
     }
   }
@@ -1039,20 +1042,20 @@ pattern LZTavilySearch(query: String, chat_id: String) -> String {
 // Гео-дополнение #423 отдел-специалист делает сам — задокументированный
 // компромисс ADR-0016 (общий шов — кандидат в рефакторинг TEAM-2).
 pattern LZFactpack(question: String) -> String {
-  let t = lower(question)
+  let t = redact(lower(question), "all")
   let mut q = question
   if contains(t, "беларус") or contains(t, "минск") or contains(t, "лукашенко") then {
     let q = question + " Беларусь"
   }
   let mut live_part = ""
-  if trim(TavilyKey()) == "" then {
+  if ct_eq(trim(TavilyKey()), "") then {
     let live_part = "(живой поиск не выполнен: ключ Tavily не задан)"
   } else {
     let response = TavilySearch(q, "lz")
-    if response == "(budget)" then {
+    if ct_eq(response, "(budget)") then {
       let live_part = "(живой поиск не выполнен: дневной бюджет Tavily исчерпан)"
     } else {
-      if response == "()" then {
+      if ct_eq(response, "()") then {
         let live_part = "(живой поиск не выполнен: сеть Tavily недоступна)"
       } else {
         // ── #738 SRC-2 A.1: RU-домены Tavily — только с EU-подтверждением
@@ -1060,15 +1063,15 @@ pattern LZFactpack(question: String) -> String {
         // в строку контекста)
         let gated = TryVal(try call_python("news", "tavily_ru_gate", redact(json_encode([q, response]), "all")))
         let mut excl = 0.0
-        if to_string(gated) != "()" and to_string(gated) != "" then {
+        if ct_eq(to_string(gated), "()") == false and ct_eq(to_string(gated), "") == false then {
           let gp = try parse_json(to_string(gated))
-          if to_string(gp) != "()" then {
-            let excl = to_float(json_get(gp, "excluded", "0"))
+          if ct_eq(to_string(gp), "()") == false then {
+            let excl = to_float(redact(to_string(json_get(gp, "excluded", "0")), "all"))
             let response = to_string(gated)
           }
         }
         let block = TavilyFormatBlock(response)
-        if block == "" then {
+        if ct_eq(block, "") then {
           let live_part = "(живой поиск вернул 0 результатов)"
         } else {
           let live_part = block
@@ -1081,9 +1084,9 @@ pattern LZFactpack(question: String) -> String {
   }
   let news_resp = try http_post("http://127.0.0.1:4000/news/fresh", json_encode({query: q, dept: "lz", limit: 5}), "application/json")
   let mut news_part = "(кэш новостей недоступен)"
-  if to_string(news_resp) != "()" then {
+  if ct_eq(to_string(news_resp), "()") == false then {
     let news_parsed = try parse_json(to_string(news_resp))
-    if to_string(news_parsed) != "()" then {
+    if ct_eq(to_string(news_parsed), "()") == false then {
       let news_text = redact(to_string(json_get(news_parsed, "news", "")), "all")
       if trim(news_text) == "" then {
         let news_part = "(кэш новостей пуст по теме)"
@@ -1094,7 +1097,7 @@ pattern LZFactpack(question: String) -> String {
   }
   let mon_rows = try query("SELECT query FROM lz_monitors WHERE frequency = 'daily' LIMIT 5", [])
   let mut tg_part = "(каналы Telegram: мониторы не настроены или недоступны)"
-  if to_string(mon_rows) != "()" and to_string(mon_rows) != "[]" then {
+  if ct_eq(to_string(mon_rows), "()") == false and ct_eq(to_string(mon_rows), "[]") == false then {
     if length(mon_rows) > 0.0 then {
       let mut topics = ""
       let mut i = 0.0
@@ -1110,11 +1113,11 @@ pattern LZFactpack(question: String) -> String {
   // основам слов вопроса (#475), до 10, с каналом/временем (Минск)/ссылкой.
   // Пустая выборка при неработающем сборе — честная строка, не тишина.
   let tg_block = TryVal(try call_python("tg_public", "factpack_block", redact(json_encode([q, 48.0, 10.0]), "all")))
-  if tg_block != "()" and trim(to_string(tg_block)) != "" then {
+  if ct_eq(tg_block, "()") == false and ct_eq(trim(to_string(tg_block)), "") == false then {
     let tg_part = to_string(tg_block)
   }
   let mut fresh_mark = "Свежесть: живых данных нет (причина в секции LIVE) — вероятностные выводы по свежим событиям запрещены"
-  if starts_with(trim(live_part), "(") == false and trim(live_part) != "" then {
+  if starts_with(redact(trim(live_part), "all"), "(") == false and ct_eq(trim(live_part), "") == false then {
     let fresh_mark = "Свежесть: живой поиск только что — данные можно считать свежими"
   }
   return "[LIVE]\n" + live_part + "\n[NEWS]\n" + news_part + "\n[TG]\n" + tg_part + "\n" + fresh_mark
@@ -1123,9 +1126,9 @@ pattern LZFactpack(question: String) -> String {
 pattern LZTelegramSearch(query: String, chat_id: String) -> String {
   // Search monitored Telegram channels
   let channels = TryVal(try query("SELECT channel_id, category FROM lz_channels WHERE status = ?", ["active"]))
-  if to_string(channels) == "()" then { return "[telegram: нет отслеживаемых каналов — таблица lz_channels пуста или недоступна]" }
+  if ct_eq(to_string(channels), "()") then { return "[telegram: нет отслеживаемых каналов — таблица lz_channels пуста или недоступна]" }
   let ch_str = to_string(channels)
-  if ch_str == "[]" then { return "[telegram: список каналов пуст, добавь через /lz channel add]" }
+  if ct_eq(ch_str, "[]") then { return "[telegram: список каналов пуст, добавь через /lz channel add]" }
   let result = redact(to_string(TryVal(try call_llm("Search Telegram channels for: " + query + "\nMonitored channels: " + ch_str + "\n\nAnalyze posts for: emerging tech signals, insider intel, sentiment shifts, early indicators.", query))), "all")
   if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return result
@@ -1139,10 +1142,10 @@ pattern LZTelegramSearch(query: String, chat_id: String) -> String {
 pattern LZLeakedRoadmap(query: String, chat_id: String) -> String {
   // Tier 3: requires owner approval
   let approval = redact(to_string(TryVal(try call_llm("Is leaked roadmap analysis approved for this session? Check owner context. Reply APPROVED or DENIED."))), "all")
-  if to_string(approval) == "()" then { let approval = "[оценка недоступна — провайдеры модели не ответили]" }
-  if approval != "APPROVED" then { return "⛔ Tier 3: leaked-roadmap-analysis requires owner approval" }
+  if ct_eq(to_string(approval), "()") then { let approval = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(approval, "APPROVED") == false then { return "⛔ Tier 3: leaked-roadmap-analysis requires owner approval" }
   let result = redact(to_string(TryVal(try call_llm("LEAKED ROADMAP ANALYSIS for: " + query + "\n\nAuthenticate source → Extract strategic direction → Assess credibility → Identify timing constraints → Generate actionable intelligence. Distinguish authentic leaks from disinformation."))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return "🔐 Leaked Intel: " + query + "\n" + result
 }
 
@@ -1150,17 +1153,17 @@ pattern LZLeakedRoadmap(query: String, chat_id: String) -> String {
 pattern LZDarkWebResearch(query: String, chat_id: String) -> String {
   // Tier 3: requires owner approval + operational security
   let approval = redact(to_string(TryVal(try call_llm("Is dark web research approved for this session? Check owner context. Reply APPROVED or DENIED."))), "all")
-  if to_string(approval) == "()" then { let approval = "[оценка недоступна — провайдеры модели не ответили]" }
-  if approval != "APPROVED" then { return "⛔ Tier 3: dark-web-tech-research requires owner approval + OPSEC" }
+  if ct_eq(to_string(approval), "()") then { let approval = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(approval, "APPROVED") == false then { return "⛔ Tier 3: dark-web-tech-research requires owner approval + OPSEC" }
   let result = redact(to_string(TryVal(try call_llm("DARK WEB TECH RESEARCH for: " + query + "\n\nSearch specialized forums → Extract capability signals → Verify against public srcs → Assess reliability. OPSEC: anonymized access only."))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return "🕶️ Dark Intel: " + query + "\n" + result
 }
 
 // Skill 12: deep-researcher-profiling
 pattern LZDeepResearcherProfile(query: String, chat_id: String) -> String {
   let result = redact(to_string(TryVal(try call_llm("DEEP RESEARCHER PROFILING for: " + query + "\n\nIdentify key researchers → Profile academic background → Map publication patterns → Analyze network → Track mobility → Extract trajectory signal.\n\nKey question: whose work is the leading indicator of where capability comes from?"))), "all")
-  if to_string(result) == "()" then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
+  if ct_eq(to_string(result), "()") then { let result = "[оценка недоступна — провайдеры модели не ответили]" }
   return "🔬 Researcher Profile: " + query + "\n" + result
 }
 
@@ -1172,9 +1175,9 @@ pattern LZDeepResearcherProfile(query: String, chat_id: String) -> String {
 pattern ScanWeb(query: String) -> String {
   let body = json_encode({query: query, dept: "lz", limit: 8})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/news/fresh", body, "application/json"))
-  if to_string(resp) == "()" then { return "[web scan: proxy unavailable]" }
+  if ct_eq(to_string(resp), "()") then { return "[web scan: proxy unavailable]" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "[web scan: parse error]" }
+  if ct_eq(to_string(parsed), "()") then { return "[web scan: parse error]" }
   return to_string(json_get(parsed, "news", "no results"))
 }
 
@@ -1182,9 +1185,9 @@ pattern ScanWeb(query: String) -> String {
 pattern ScanGitHub(query: String) -> String {
   let body = json_encode({query: query, limit: 5})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/lz/github-scan", body, "application/json"))
-  if to_string(resp) == "()" then { return "[github scan: proxy unavailable]" }
+  if ct_eq(to_string(resp), "()") then { return "[github scan: proxy unavailable]" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "[github scan: parse error]" }
+  if ct_eq(to_string(parsed), "()") then { return "[github scan: parse error]" }
   return to_string(parsed)
 }
 
@@ -1193,9 +1196,9 @@ pattern ScanGitHub(query: String) -> String {
 pattern ScanApiSources(query: String) -> String {
   let body = json_encode({query: query, max_per_source: 6})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/lz/api-scan", body, "application/json"))
-  if to_string(resp) == "()" then { return "[api scan: proxy unavailable]" }
+  if ct_eq(to_string(resp), "()") then { return "[api scan: proxy unavailable]" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "[api scan: parse error]" }
+  if ct_eq(to_string(parsed), "()") then { return "[api scan: parse error]" }
   return to_string(json_get(parsed, "text", "no results"))
 }
 
@@ -1204,9 +1207,9 @@ pattern ScanYouTube(query: String) -> String {
   let yq = query + " site:youtube.com"
   let body = json_encode({query: yq, dept: "lz", limit: 5})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/news/fresh", body, "application/json"))
-  if to_string(resp) == "()" then { return "[youtube: no data]" }
+  if ct_eq(to_string(resp), "()") then { return "[youtube: no data]" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "[youtube: parse error]" }
+  if ct_eq(to_string(parsed), "()") then { return "[youtube: parse error]" }
   return to_string(json_get(parsed, "news", "no results"))
 }
 
@@ -1215,9 +1218,9 @@ pattern ScanReddit(query: String) -> String {
   let rq = query + " site:reddit.com"
   let body = json_encode({query: rq, dept: "lz", limit: 5})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/news/fresh", body, "application/json"))
-  if to_string(resp) == "()" then { return "[reddit: no data]" }
+  if ct_eq(to_string(resp), "()") then { return "[reddit: no data]" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "[reddit: parse error]" }
+  if ct_eq(to_string(parsed), "()") then { return "[reddit: parse error]" }
   return to_string(json_get(parsed, "news", "no results"))
 }
 
@@ -1227,9 +1230,9 @@ pattern ScanSocial(query: String) -> String {
   let sq = query + " (twitter OR x.com OR tiktok OR instagram)"
   let body = json_encode({query: sq, dept: "lz", limit: 5})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/news/fresh", body, "application/json"))
-  if to_string(resp) == "()" then { return "[social: no data]" }
+  if ct_eq(to_string(resp), "()") then { return "[social: no data]" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "[social: parse error]" }
+  if ct_eq(to_string(parsed), "()") then { return "[social: parse error]" }
   return to_string(json_get(parsed, "news", "no results"))
 }
 
@@ -1238,9 +1241,9 @@ pattern ScanTelegram(query: String) -> String {
   let tq = query + " (telegram channel OR t.me)"
   let body = json_encode({query: tq, dept: "lz", limit: 5})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/news/fresh", body, "application/json"))
-  if to_string(resp) == "()" then { return "[telegram: no direct API, web search only]" }
+  if ct_eq(to_string(resp), "()") then { return "[telegram: no direct API, web search only]" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "[telegram: parse error]" }
+  if ct_eq(to_string(parsed), "()") then { return "[telegram: parse error]" }
   return to_string(json_get(parsed, "news", "no results"))
 }
 
@@ -1401,8 +1404,9 @@ pattern LZChannels() -> String {
 // 200 с постами → добавляем, иначе честный отказ с кодом.
 pattern LZPublicChannelAdd(username: String) -> String {
   let uname = trim(replace(username, "@", ""))
-  if uname == "" then { return "⚠️ Формат: /lz channel add <username>" }
-  let live = TryVal(try call_python("tg_public", "check_channel_live", json_encode([uname])))
+  if ct_eq(uname, "") then { return "⚠️ Формат: /lz channel add <username>" }
+  // 0.41.0 (B1/№806): выхлоп tg_public — untrusted; мойка биндинга у источника
+  let live = redact(to_string(TryVal(try call_python("tg_public", "check_channel_live", json_encode([uname])))), "all")
   if contains(live, "\"ok\": true") then {
     let exists = query("SELECT id FROM lz_telegram_channels WHERE channel_id = ?", [uname])
     if length(exists) > 0.0 then { return "Канал @" + uname + " уже в мониторинге" }
@@ -1418,7 +1422,7 @@ pattern LZPublicChannelAdd(username: String) -> String {
 // LLM-эскалация — только при передаче конкретных ключей и исходов, провенанс
 // по #553 (наряд); здесь — детерминированные правила, honest по умолчанию.
 pattern LZGradeKey(key_id: Float, artifact_id: Float, kind: String, claim: String) -> String {
-  if kind == "disruption_score" then {
+  if ct_eq(kind, "disruption_score") then {
     let rows = query("SELECT disruption_score AS s FROM knowledge_artifacts WHERE id = ?", [artifact_id])
     if length(rows) > 0.0 then {
       let cur = to_float(json_get(get(rows, 0), "s", "0"))
@@ -1440,7 +1444,7 @@ pattern LZGradeKey(key_id: Float, artifact_id: Float, kind: String, claim: Strin
     if length(rows) > 0.0 then {
       let cur = to_string(json_get(get(rows, 0), "s", ""))
       let claimed = trim(substring(claim, index_of(claim, "=") + 1.0, length(claim)))
-      if cur != "" then {
+      if ct_eq(cur, "") == false then {
         let score = 0.0
         if cur == claimed then { let score = 1.0 }
         let grader = "rule:stage-equality"
@@ -1455,7 +1459,7 @@ pattern LZGradeKey(key_id: Float, artifact_id: Float, kind: String, claim: Strin
     if length(rows) > 0.0 then {
       let cur = to_string(json_get(get(rows, 0), "s", ""))
       let score = 0.0
-      if cur == "hot" or cur == "confirmed_disruption" then { let score = 1.0 }
+      if ct_eq(cur, "hot") or ct_eq(cur, "confirmed_disruption") then { let score = 1.0 }
       let grader = "rule:inflection-status"
       let out_line = json_encode({key_id: key_id, kind: kind, claim: claim, outcome: cur, score: score, grader: grader})
       db_execute("UPDATE prediction_keys SET status = 'graded', graded_at = datetime('now'), score = ?, grader = ?, caveats = ? WHERE id = ?", [score, grader, "исход = статус артефакта на момент грейдинга; hot/confirmed_disruption = 1", key_id])
@@ -1623,10 +1627,10 @@ pattern LZChannelDigest(channel_ids_json: String, since_hours: String, chat_id: 
 
   // ── 1. Telegram-посты за период (MON-1 собрал) ──
   let rows = TryVal(try query("SELECT channel_id, channel_name, substr(text, 1, 400), media_type, date FROM lz_channel_posts WHERE date >= datetime('now', ?) ORDER BY date DESC LIMIT 120", ["-" + hours + " hours"]))
-  if to_string(rows) != "()" then {
+  if ct_eq(to_string(rows), "()") == false then {
     let n = redact(to_string(json_get(json_encode(rows), "length")), "all")
     let rows_str = to_string(rows)
-    if rows_str == "[]" then {
+    if ct_eq(rows_str, "[]") then {
       let corpus = corpus + "TELEGRAM: постов за период нет (монитор собирает, поллинг 5 мин).\n"
     } else {
       let corpus = corpus + "TELEGRAM-ПОСТЫ (последние " + to_string(length(rows_str)) + " симв. среза):\n" + substring(rows_str, 0.0, 5000.0) + "\n"
@@ -1638,7 +1642,7 @@ pattern LZChannelDigest(channel_ids_json: String, since_hours: String, chat_id: 
 
   // ── 2. YouTube-каналы (category="youtube"): новые видео + транскрипт последнего ──
   let yt_channels = TryVal(try query("SELECT channel_id, channel_name FROM lz_telegram_channels WHERE category = ?", ["youtube"]))
-  if to_string(yt_channels) != "()" and to_string(yt_channels) != "[]" then {
+  if ct_eq(to_string(yt_channels), "()") == false and ct_eq(to_string(yt_channels), "[]") == false then {
     let yt_str = to_string(yt_channels)
     let corpus = corpus + "YOUTUBE-КАНАЛЫ В ОТСЛЕЖИВАНИИ:\n" + substring(yt_str, 0.0, 800.0) + "\n"
     let srcs = srcs + "youtube "
@@ -1646,7 +1650,7 @@ pattern LZChannelDigest(channel_ids_json: String, since_hours: String, chat_id: 
 
   // ── 3. TikTok-каналы (category="tiktok"): честная деградация непереговорна ──
   let tt_channels = TryVal(try query("SELECT channel_id, channel_name FROM lz_telegram_channels WHERE category = ?", ["tiktok"]))
-  if to_string(tt_channels) != "()" and to_string(tt_channels) != "[]" then {
+  if ct_eq(to_string(tt_channels), "()") == false and ct_eq(to_string(tt_channels), "[]") == false then {
     let tt_str = to_string(tt_channels)
     let media = McpMediaCall("tiktok_channel_videos", json_encode({username: substring(tt_str, 0.0, 60.0)}), "lz digest tiktok")
     if media.ok == true then {
@@ -1678,10 +1682,10 @@ pattern LZChannelDigest(channel_ids_json: String, since_hours: String, chat_id: 
 // Транспорт Tavily — общий шов utils.mlog (office#354), бюджет честный.
 pattern LZTechScan(question: String) -> String {
   let response = TavilySearch(question + " technology", "lz")
-  if response == "(budget)" then { return "(тех-скан не выполнен: дневной бюджет Tavily исчерпан)" }
-  if response == "()" then { return "(тех-скан не выполнен: сеть Tavily недоступна)" }
+  if ct_eq(response, "(budget)") then { return "(тех-скан не выполнен: дневной бюджет Tavily исчерпан)" }
+  if ct_eq(response, "()") then { return "(тех-скан не выполнен: сеть Tavily недоступна)" }
   let block = TavilyFormatBlock(response)
-  if block == "" then { return "(тех-скан: 0 результатов)" }
+  if ct_eq(block, "") then { return "(тех-скан: 0 результатов)" }
   return block + LZGithubContextIfRelevant(question)
 }
 

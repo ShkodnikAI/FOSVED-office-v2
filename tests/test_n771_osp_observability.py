@@ -83,7 +83,8 @@ def test_d_empty_strip_guard_all_three_osp_sites():
 
     #784 ст.4b-1: точек 4 — мост /osp/analyze, шов /int/osp-analyze,
     прямой /osp, авто-маршрут."""
-    guard = "let stripped = CardTailStrip(to_string(reply))"
+    # 0.41.0 (B1/№806, волна 2/4): биндинг strip помыт у источника
+    guard = "let stripped = redact(CardTailStrip(to_string(reply)), \"all\")"
     assert APP.count(guard) == 4, (
         f"ожидаются 4 OSP-точки (мост, /int-шов, прямой /osp, авто-маршрут), "
         f"найдено {APP.count(guard)}")

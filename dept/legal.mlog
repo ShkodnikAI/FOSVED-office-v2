@@ -196,7 +196,7 @@ pattern EnforceRule7_CrossJurisdictionCheck(jx: String, cpJx: String, result: St
 // Composite hard rules check
 pattern EnforceHardRules(query: String, jurisdiction: String, cpJx: String) -> String {
   let r1 = EnforceRule1_NoSigning(query)
-  if r1 != "PASS" then { return r1 }
+  if ct_eq(r1, "PASS") == false then { return r1 }
   let r2 = EnforceRule2_NoCourtRepresentation(query)
   if r2 != "PASS" then { return r2 }
   let r3 = EnforceRule3_JurisdictionRequired(jurisdiction)
@@ -681,7 +681,7 @@ pattern VerifyLegalResult(assessmentId: String, outcome: String, wasPredictable:
 
 // Per-assessment learning: if rewrite was predictable → methodology gap
 pattern CheckMethodologyGap(assessmentId: String, wasPredictable: String) -> String {
-  if wasPredictable == "true" then {
+  if ct_eq(wasPredictable, "true") then {
     let _ = db_execute(
       "INSERT INTO legal_monthly_reviews (period_start, period_end, total_assessments, predictable_rewrites_count, improvements, created_at) VALUES (datetime('now'), datetime('now'), 0, 1, 'Methodology gap: predictable rewrite missed in risk map', datetime('now'))",
       []
@@ -934,7 +934,7 @@ pattern RiskMapping(query: String, chat_id: String) -> String {
   let cpJx = json_get(parsed, "counterpartyJurisdiction", "")
 
   let rules = EnforceHardRules(query, jx, cpJx)
-  if rules != "PASS" then { return rules }
+  if ct_eq(rules, "PASS") == false then { return rules }
 
   let result = RiskMappingProtocol(query, jx, bf, cpJx, chat_id)
   let final = EnforceRule7_CrossJurisdictionCheck(jx, cpJx, result)
@@ -1049,16 +1049,19 @@ pattern SaveToLegalArchive(shortTitle: String, fullResult: String, docType: Stri
 // For free-text queries: context → knowledge → risk map → route by intent → disclaimer → archive
 
 pattern FullLegalPipeline(query: String, chat_id: String, intent: String) -> String {
+  // 0.41.0 (B1/№806): intent — вывод LLM-детектора (untrusted); мойка у
+  // источника чистит обе оси; значения вида intent:* не маскируются
+  let intent = redact(intent, "all")
   let ctx = BuildLegalContext(query, chat_id)
   let parsed = parse_json(ctx)
   let jx = redact(to_string(json_get(parsed, "jurisdiction", "")), "all")
   let bf = redact(to_string(json_get(parsed, "businessForm", "")), "all")
-  let cpJx = json_get(parsed, "counterpartyJurisdiction", "")
+  let cpJx = redact(to_string(json_get(parsed, "counterpartyJurisdiction", "")), "all")
   let docType = json_get(parsed, "documentType", DT_ANALYSIS())
 
   // Hard rules gate
   let rules = EnforceHardRules(query, jx, cpJx)
-  if rules != "PASS" then { return rules }
+  if ct_eq(rules, "PASS") == false then { return rules }
 
   // If jurisdiction not detected, ask
   if length(jx) == 0 then {
@@ -1075,7 +1078,7 @@ pattern FullLegalPipeline(query: String, chat_id: String, intent: String) -> Str
   // Step 1: Risk mapping (mandatory first step for all contract work)
   let riskMap = ""
   if intent == "intent:riskmap"  or  intent == "intent:nda"  or  intent == "intent:msa"  or  intent == "intent:general" then {
-    let riskMap = RiskMappingProtocol(query, jx, bf, cpJx, chat_id)
+    let riskMap = redact(RiskMappingProtocol(query, jx, bf, cpJx, chat_id), "all")
   }
 
   // Step 2: Route by intent
@@ -1084,7 +1087,9 @@ pattern FullLegalPipeline(query: String, chat_id: String, intent: String) -> Str
   if intent == "intent:redflag" then {
     // Red flag detection — analysis of incoming contract
     let position = "contractor"
-    if contains(lower(query), "заказчик") then { let position = "client" }
+    // 0.41.0 (B1/№806): решение — по мытому биндингу (в LLM уходит исходный текст)
+    let q_redflag = lower(redact(query, "all"))
+    if contains(q_redflag, "заказчик") then { let position = "client" }
     let result = RedFlagDetection(query, jx, bf, position, chat_id)
   }
   if intent == "intent:nda" then {
@@ -1142,8 +1147,9 @@ pattern FullLegalPipeline(query: String, chat_id: String, intent: String) -> Str
   }
 
   // Step 2.5: LLM-Verifier — legal analysis quality
-  let legv_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, result, "Jurisdictional accuracy: Are legal references correct for stated jurisdiction? Risk identification: Are key risks (liability, IP, termination) addressed? DRAFT marker: Is the output marked as non-binding draft?"])))
-  if to_string(legv_resp) != "()" and contains(to_string(legv_resp), "error") == false then {
+  // 0.41.0 (B1/№806): выхлоп верификатора — untrusted; мойка биндинга у источника
+  let legv_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, result, "Jurisdictional accuracy: Are legal references correct for stated jurisdiction? Risk identification: Are key risks (liability, IP, termination) addressed? DRAFT marker: Is the output marked as non-binding draft?"])))), "all")
+  if ct_eq(legv_resp, "()") == false and contains(legv_resp, "error") == false then {
     let legv_parsed = TryVal(try parse_json(legv_resp))
     let legv_score = to_float(TryVal(try json_get(legv_parsed, "result", "0.5")))
     let _ = AuditLog("legal_verify_score", DEPT(), "score=" + to_string(legv_score) + " intent=" + intent + " jx=" + jx)

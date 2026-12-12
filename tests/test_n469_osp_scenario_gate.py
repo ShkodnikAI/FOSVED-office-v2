@@ -61,12 +61,13 @@ def test_mlog_test_blocks_pass():
 def test_gate_wired_into_generation(pattern_name, depth):
     body = _pattern_body(OSP_MLOG, pattern_name)
     # первый прогон гейта после генерации
-    assert "let gate1 = OSPScenarioGateCheck(reply)" in body
+    # 0.41.0 (B1/№806, волна 4): биндинг гейта помыт у источника
+    assert 'let gate1 = redact(OSPScenarioGateCheck(reply), "all")' in body
     # один повтор с текстом ошибки гейта
-    assert body.index("let gate1 = OSPScenarioGateCheck(reply)") < body.index("ОТВЕРГНУТ ГЕЙТОМ КАЧЕСТВА")
+    assert body.index('let gate1 = redact(OSPScenarioGateCheck(reply), "all")') < body.index("ОТВЕРГНУТ ГЕЙТОМ КАЧЕСТВА")
     assert "call_llm(prompt_fix, query)" in body
     # финальный прогон и пометка при повторном провале
-    assert "let gate = OSPScenarioGateCheck(reply)" in body
+    assert 'let gate = redact(OSPScenarioGateCheck(reply), "all")' in body
     assert "ПРОГНОЗ НЕ ПРИНЯТ К ВЕРИФИКАЦИИ" in body
     assert "вероятности не согласованы" in body
     # повтор только один: prompt_fix строится единожды

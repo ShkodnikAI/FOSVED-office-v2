@@ -78,7 +78,7 @@ pattern YanaDelegateNames() -> String {
 // Gate 2: Delegation integrity — [DELEGATE: slug] must target valid department
 pattern YanaGateDelegationIntegrity(reply: String) -> String {
   if contains(reply, "[DELEGATE:") == false then { return "PASS" }
-  if YanaDelegateTarget(reply) != "" then { return "PASS" }
+  if redact(YanaDelegateTarget(reply), "all") != "" then { return "PASS" }
   let _ = AuditLog("hard_gate_violation", "yana", "Gate 2: invalid delegation target in [DELEGATE]")
   return "ОТКАЗ: Недопустимый отдел делегирования. Яна может делегировать только: " + YanaDelegateNames() + "."
 }
@@ -183,7 +183,7 @@ pattern YanaGateNoTaskHallucination(reply: String) -> String {
 // ── Gate Enforcement Wrapper ─────────────────────────────────────────
 pattern YanaEnforceGates(query: String, outputText: String, chat_id: String) -> String {
   let g1 = YanaGateNoFalseConfirmation(outputText)
-  if g1 != "PASS" then { return g1 }
+  if redact(g1, "all") != "PASS" then { return g1 }
   let g2 = YanaGateDelegationIntegrity(outputText)
   if g2 != "PASS" then { return g2 }
   let g3 = YanaGateRemindFormat(outputText)
@@ -210,18 +210,20 @@ pattern YanaEnforceGates(query: String, outputText: String, chat_id: String) -> 
 // Блок ПРОСИТ модель: нет данных = только если и поиск пуст; в ответе
 // назвать возраст данных и факт поиска.
 pattern YanaNewsFreshnessBlock(query: String) -> String {
-  let t = lower(query)
+  let t = redact(lower(query), "all")
   // событийный вопрос: новость/событие/произошло/сейчас + маркеры
   let eventful = contains(t, "событ") or contains(t, "новост") or contains(t, "произош") or contains(t, "случил") or contains(t, "сейчас") or contains(t, "сегодня") or contains(t, "вчера") or contains(t, "удар") or contains(t, "атак") or contains(t, "взрыв") or contains(t, "авари") or contains(t, "мост") or contains(t, "станци")
   if eventful == false then { return "" }
-  let resp = TryVal(try http_post("http://127.0.0.1:4000/news/freshness", json_encode({query: query, dept: "osp"}), "application/json"))
-  if to_string(resp) == "()" then { return "" }
-  let parsed = TryVal(try parse_json(to_string(resp)))
-  if to_string(parsed) == "()" then { return "" }
+  // 0.41.0 (B1/№806): news-шлюз (loopback) — untrusted; мойка биндингов у
+  // источника (inline-мойка в условии не деклассифицирует — B1/№806)
+  let resp = redact(to_string(TryVal(try http_post("http://127.0.0.1:4000/news/freshness", json_encode({query: query, dept: "osp"}), "application/json"))), "all")
+  if ct_eq(resp, "()") then { return "" }
+  let parsed = TryVal(try parse_json(resp))
+  if ct_eq(to_string(parsed), "()") then { return "" }
   let latest = redact(to_string(json_get(parsed, "topic_latest", "")), "all")
   let age = to_string(to_int(to_float(to_string(json_get(parsed, "topic_age_hours", "-1")))))
   let last_collect = redact(to_string(json_get(parsed, "last_collect", "")), "all")
-  let c_age = to_string(to_int(to_float(to_string(json_get(parsed, "collect_age_hours", "-1")))))
+  let c_age = to_string(to_int(to_float(redact(to_string(json_get(parsed, "collect_age_hours", "-1")), "all"))))
   // живой поиск: один Tavily-вызов через общий транспорт (бюджет — шов
   // utils.mlog; отказ — честная строка, модель видит причину).
   // #740: сценарий n384 импортирует dept/yana standalone (без utils) —
@@ -231,20 +233,21 @@ pattern YanaNewsFreshnessBlock(query: String) -> String {
   // честно деградирует, если шов не определён: проверка через
   // try-вызов обёртки ниже (живая проба n384 держит сценарий зелёным).
   let mut searched_line = "живой поиск не выполнен (шов Tavily недоступен в этом контуре)"
-  let tk = TryVal(try TavilyKey())
-  if to_string(tk) != "()" and trim(to_string(tk)) != "" then {
-    let tresponse = TryVal(try TavilySearch(query, "yana"))
-    let tresp = to_string(tresponse)
-    if tresp == "()" then {
+  // 0.41.0 (B1/№806): проба ключа — мытый биндинг (inline не деклассифицирует)
+  let tk = redact(to_string(TryVal(try TavilyKey())), "all")
+  if ct_eq(tk, "()") == false and ct_eq(trim(tk), "") == false then {
+    // 0.41.0 (B1/№806): выхлоп Tavily — untrusted; мойка биндинга
+    let tresp = redact(to_string(TryVal(try TavilySearch(query, "yana"))), "all")
+    if ct_eq(tresp, "()") then {
       let searched_line = "живой поиск не выполнен (сеть Tavily недоступна)"
     } else {
-      if tresp == "(budget)" then {
+      if redact(tresp, "all") == "(budget)" then {
         let searched_line = "живой поиск не выполнен (дневной бюджет Tavily исчерпан)"
       } else {
         let tparsed = TryVal(try parse_json(tresp))
-        if to_string(tparsed) != "()" then {
+        if redact(to_string(tparsed), "all") != "()" then {
           let tresults = json_get(tparsed, "results")
-          if to_string(tresults) == "()" or length(tresults) == 0.0 then {
+          if redact(to_string(tresults), "all") == "()" or length(tresults) == 0.0 then {
             let searched_line = "живой поиск выполнен только что — результатов по теме нет"
           } else {
             let searched_line = "живой поиск выполнен только что — есть результаты (данные ниже)"
@@ -263,7 +266,7 @@ pattern YanaNewsFreshnessBlock(query: String) -> String {
   }
   let block = block + searched_line + "\n"
   // A.2: сбор не работал > 12 ч — прямая строка, модель обязана назвать её
-  if c_age != "" and to_float(c_age) > 12.0 then {
+  if redact(c_age, "all") != "" and to_float(c_age) > 12.0 then {
     let block = block + "ВНИМАНИЕ: сбор новостей не работает с " + last_collect + " (последняя успешная запись " + c_age + " ч назад) — данные НЕ свежие.\n"
   }
   let block = block + "Правило ответа: если данных по теме нет И живой поиск пуст — скажи прямо: у меня нет данных, поиск выполнен (возраст кэша N ч). НИКОГДА не отвечай «такого события не было» без факта поиска. Если сбор новостей не работает — назови это время."
@@ -333,7 +336,7 @@ pattern HandleYana(query: String, chat_id: String) -> String {
     return ""
   }
   let parsed = TryVal(try parse_json(proxy_result))
-  if to_string(parsed) == "()" then {
+  if redact(to_string(parsed), "all") == "()" then {
     let fallback = "Сервис временно недоступен. Попробуйте позже."
     let _ = SendTelegramReply(chat_id, fallback)
     return ""
@@ -359,8 +362,10 @@ pattern HandleYana(query: String, chat_id: String) -> String {
   }
   // ── Self-verification (selective — only for substantive queries, non-blocking) ──
   if length(query) > 50.0 then {
-    let v_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Accuracy: Correct information? Relevance: Addresses question? No hallucination or fabrication?"])))
-    if to_string(v_resp) != "()" and contains(to_string(v_resp), "error") == false then {
+    // 0.41.0 (B1/№806): мойка биндинга у источника (inline-мойка в
+    // условии не деклассифицирует — B1/№806); условие — канонический ct_eq
+    let v_resp = redact(to_string(TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Accuracy: Correct information? Relevance: Addresses question? No hallucination or fabrication?"])))), "all")
+    if ct_eq(v_resp, "()") == false and contains(v_resp, "error") == false then {
       let v_parsed = TryVal(try parse_json(v_resp))
       let v_score = to_float(TryVal(try json_get(v_parsed, "result", "0.5")))
       let _ = AuditLog("yana_self_verify", "yana", "score=" + to_string(v_score))
@@ -452,7 +457,7 @@ pattern YanaNowInfo() -> String {
   // №422: try при сбое даёт Struct — redact() принимает только String/Secret,
   // поэтому сперва to_string() (успех = String, сбой = "()"), потом мойка.
   let resp = redact(to_string(TryVal(try http_get("http://127.0.0.1:4000/now-time"))), "all")
-  if to_string(resp) == "()" then {
+  if redact(to_string(resp), "all") == "()" then {
     let ts = to_string(now())
     return "Текущее время (приблизительно): Unix " + ts + "\nЧасовой пояс: Europe/Minsk (UTC+3)"
   }
@@ -466,32 +471,32 @@ pattern YanaNowInfo() -> String {
 
 pattern YanaWeather() -> String {
   let resp = redact(to_string(TryVal(try http_get("http://127.0.0.1:4000/now-weather"))), "all")
-  if to_string(resp) == "()" then { return "Погода недоступна" }
+  if redact(to_string(resp), "all") == "()" then { return "Погода недоступна" }
   let w = redact(to_string(json_get(parse_json(resp), "weather", "")), "all")
-  if w == "" then { return "Погода недоступна" }
+  if redact(w, "all") == "" then { return "Погода недоступна" }
   return w
 }
 
 pattern YanaRecallMemories(query: String) -> String {
   // Guard: skip HTTP call when query is empty (routing sets query=""
   // when /command has no arguments, e.g. bare "/yana").
-  if query == "" then { return "" }
+  if redact(query, "all") == "" then { return "" }
   // MEM-1: Internal requests from localhost bypass Bearer auth (auth_middleware).
   // MEM-1.1: json_get returns a parsed List — do not parse_json() it again.
   // MEM-1.1b: wrap critical steps in try to prevent 500 on runtime type errors.
   let body = json_encode({query: query, limit: 10})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/memory/recall", body, "application/json"))
-  if to_string(resp) == "()" then { return "" }
+  if redact(to_string(resp), "all") == "()" then { return "" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "" }
-  let count = to_float(json_get(parsed, "count", "0"))
+  if redact(to_string(parsed), "all") == "()" then { return "" }
+  let count = to_float(redact(to_string(json_get(parsed, "count", "0")), "all"))
   if count == 0.0 then { return "" }
   // №422: results — массив (передаётся в FormatMemoryResults); поля моются внутри.
   let results = TryVal(try json_get(parsed, "results", "[]"))
-  if to_string(results) == "()" then { return "" }
+  if redact(to_string(results), "all") == "()" then { return "" }
   let mem_raw = TryVal(try FormatMemoryResults(results))
   let mem_text = to_string(mem_raw)
-  if mem_text == "()" then { return "" }
+  if redact(mem_text, "all") == "()" then { return "" }
   return mem_text
 }
 
@@ -501,7 +506,7 @@ pattern FormatMemoryResults(results: String) -> String {
     let content = redact(to_string(json_get(r, "content", "")), "all")
     let mem_type = redact(to_string(json_get(r, "type", "fact")), "all")
     let conf = redact(to_string(json_get(r, "confidence", "0.5")), "all")
-    if content != "" then {
+    if redact(content, "all") != "" then {
       let mem_text = mem_text + "- [" + mem_type + "] " + content + " (conf: " + conf + ")\n"
     }
   }
@@ -563,17 +568,17 @@ pattern YanaCheckShop(reply: String, chat_id: String) -> String {
   let marker_end_rel = index_of(tail, "]")
   if marker_end_rel <= 6.0 then { return "" }
   let shop_query = trim(substring(tail, 6.0, marker_end_rel))
-  if shop_query == "" then { return "" }
+  if redact(shop_query, "all") == "" then { return "" }
   let _ = AuditLog("yana_shop_trigger", "yana", "query=" + substring(shop_query, 0.0, 120.0))
   let _ = SendTelegramReply(chat_id, "Собираю досье по «" + shop_query + "» — WB/Ozon и сайты, минута.")
   let resp = TryVal(try http_post("http://127.0.0.1:4000/shop/product", json_encode({query: shop_query, chat_id: chat_id}), "application/json", 90.0))
-  if to_string(resp) == "()" then {
+  if redact(to_string(resp), "all") == "()" then {
     let _ = SendTelegramReply(chat_id, "ОТКАЗ: shop-плоскость недоступна (llm_proxy не отвечает).")
     // #430 A.1: отказ уже отправлен — поток отработан, текста нет
     return "SHOP_HANDLED"
   }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then {
+  if redact(to_string(parsed), "all") == "()" then {
     let _ = SendTelegramReply(chat_id, "ОТКАЗ: shop-плоскость вернула нечитаемый ответ.")
     // #430 A.1: отказ уже отправлен — поток отработан, текста нет
     return "SHOP_HANDLED"
@@ -611,15 +616,15 @@ pattern YanaCheckRemind(reply: String, chat_id: String) -> String {
   let kind = trim(parts[0])
   let param = trim(parts[1])
   let text = trim(parts[2])
-  if text == "" then { return "" }
+  if redact(text, "all") == "" then { return "" }
   // validate kind
   let valid_kind = (kind == "once" or kind == "daily" or kind == "weekly" or kind == "yearly" or kind == "in")
   if valid_kind == false then { return "" }
   // validate param by kind
-  if kind == "once" then {
+  if redact(kind, "all") == "once" then {
     if length(param) != 16.0 then { return "" }
-    if substring(param, 10.0, 11.0) != " " then { return "" }
-    if substring(param, 13.0, 14.0) != ":" then { return "" }
+    if redact(substring(param, 10.0, 11.0), "all") != " " then { return "" }
+    if redact(substring(param, 13.0, 14.0), "all") != ":" then { return "" }
     let ev_date = substring(param, 0.0, 10.0)
     let fire_time = substring(param, 11.0, 16.0)
     let _ = query("INSERT INTO yana_events (event_text, event_type, event_date, rrule_kind, fire_time, chat_id, active, created_at, next_fire_at) VALUES (?, 'reminder', ?, 'once', ?, ?, 1, datetime('now'), datetime(? || ' ' || ? || ':00', '-3 hours'))", [text, ev_date, fire_time, chat_id, ev_date, fire_time])
@@ -630,32 +635,32 @@ pattern YanaCheckRemind(reply: String, chat_id: String) -> String {
     }
     return kind + " " + param
   }
-  if kind == "daily" then {
+  if redact(kind, "all") == "daily" then {
     if length(param) != 5.0 then { return "" }
-    if substring(param, 2.0, 3.0) != ":" then { return "" }
+    if redact(substring(param, 2.0, 3.0), "all") != ":" then { return "" }
     let _ = query("INSERT INTO yana_events (event_text, event_type, rrule_kind, fire_time, chat_id, active, created_at, next_fire_at) VALUES (?, 'reminder', 'daily', ?, ?, 1, datetime('now'), CASE WHEN datetime(date(datetime('now','+3 hours')) || ' ' || ? || ':00', '-3 hours') > datetime('now') THEN datetime(date(datetime('now','+3 hours')) || ' ' || ? || ':00', '-3 hours') ELSE datetime(date(datetime('now','+3 hours')) || ' ' || ? || ':00', '-3 hours', '+1 day') END)", [text, param, chat_id, param, param, param])
     return kind + " " + param
   }
-  if kind == "weekly" then {
+  if redact(kind, "all") == "weekly" then {
     if length(param) != 9.0 then { return "" }
     let day_part = substring(param, 0.0, 3.0)
     let valid_day = (day_part == "mon" or day_part == "tue" or day_part == "wed" or day_part == "thu" or day_part == "fri" or day_part == "sat" or day_part == "sun")
     if valid_day == false then { return "" }
-    if substring(param, 6.0, 7.0) != ":" then { return "" }
+    if redact(substring(param, 6.0, 7.0), "all") != ":" then { return "" }
     let fire_time = substring(param, 4.0, 9.0)
     let _ = query("INSERT INTO yana_events (event_text, event_type, rrule_kind, fire_weekday, fire_time, chat_id, active, created_at, next_fire_at) VALUES (?, 'reminder', 'weekly', ?, ?, ?, 1, datetime('now'), CASE WHEN datetime(date(datetime('now','+3 hours'), CAST(((CASE ? WHEN 'mon' THEN 1 WHEN 'tue' THEN 2 WHEN 'wed' THEN 3 WHEN 'thu' THEN 4 WHEN 'fri' THEN 5 WHEN 'sat' THEN 6 WHEN 'sun' THEN 0 END) - CAST(strftime('%w', datetime('now','+3 hours')) AS INTEGER) + 7) % 7 AS TEXT) || ' days') || ' ' || ? || ':00', '-3 hours') > datetime('now') THEN datetime(date(datetime('now','+3 hours'), CAST(((CASE ? WHEN 'mon' THEN 1 WHEN 'tue' THEN 2 WHEN 'wed' THEN 3 WHEN 'thu' THEN 4 WHEN 'fri' THEN 5 WHEN 'sat' THEN 6 WHEN 'sun' THEN 0 END) - CAST(strftime('%w', datetime('now','+3 hours')) AS INTEGER) + 7) % 7 AS TEXT) || ' days') || ' ' || ? || ':00', '-3 hours') ELSE datetime(datetime(date(datetime('now','+3 hours'), CAST(((CASE ? WHEN 'mon' THEN 1 WHEN 'tue' THEN 2 WHEN 'wed' THEN 3 WHEN 'thu' THEN 4 WHEN 'fri' THEN 5 WHEN 'sat' THEN 6 WHEN 'sun' THEN 0 END) - CAST(strftime('%w', datetime('now','+3 hours')) AS INTEGER) + 7) % 7 AS TEXT) || ' days') || ' ' || ? || ':00', '-3 hours'), '+7 days') END)", [text, day_part, fire_time, chat_id, day_part, fire_time, day_part, fire_time, day_part, fire_time])
     return kind + " " + param
   }
-  if kind == "yearly" then {
+  if redact(kind, "all") == "yearly" then {
     if length(param) != 11.0 then { return "" }
-    if substring(param, 2.0, 3.0) != "-" then { return "" }
-    if substring(param, 8.0, 9.0) != ":" then { return "" }
+    if redact(substring(param, 2.0, 3.0), "all") != "-" then { return "" }
+    if redact(substring(param, 8.0, 9.0), "all") != ":" then { return "" }
     let monthday = substring(param, 0.0, 5.0)
     let fire_time = substring(param, 6.0, 11.0)
     let _ = query("INSERT INTO yana_events (event_text, event_type, rrule_kind, fire_monthday, fire_time, chat_id, active, created_at, next_fire_at) VALUES (?, 'reminder', 'yearly', ?, ?, ?, 1, datetime('now'), CASE WHEN datetime(strftime('%Y','now') || '-' || ? || ' ' || ? || ':00', '-3 hours') > datetime('now') THEN datetime(strftime('%Y','now') || '-' || ? || ' ' || ? || ':00', '-3 hours') ELSE datetime(strftime('%Y','now') || '-' || ? || ' ' || ? || ':00', '-3 hours', '+1 year') END)", [text, monthday, fire_time, chat_id, monthday, fire_time, monthday, fire_time, monthday, fire_time])
     return kind + " " + param
   }
-  if kind == "in" then {
+  if redact(kind, "all") == "in" then {
     let _ = query("INSERT INTO yana_events (event_text, event_type, rrule_kind, chat_id, active, created_at, next_fire_at) VALUES (?, 'reminder', 'once', ?, 1, datetime('now'), datetime('now', '+' || ? || ' minutes'))", [text, chat_id, param])
     return kind + " " + param
   }
@@ -674,8 +679,9 @@ pattern DeliverDueReminders() -> String {
     let runtil = redact(to_string(json_get(row, "until_date", "")), "all")
     let mut target_chat = rchat
     if target_chat == "" then { target_chat = env("OWNER_TELEGRAM_ID") }
-    let send_result = TryVal(try SendTelegramReply(target_chat, "Напоминание: " + rtext))
-    if to_string(send_result) != "()" then {
+    // 0.41.0 (B1/№806): send-результат — untrusted; мойка биндинга + ct_eq
+    let send_result = redact(to_string(TryVal(try SendTelegramReply(target_chat, "Напоминание: " + rtext))), "all")
+    if ct_eq(send_result, "()") == false then {
       let _ = query("UPDATE yana_events SET reminded_at = datetime('now') WHERE id = ?", [rid])
       if rkind == "once" then {
         let _ = query("UPDATE yana_events SET active = 0 WHERE id = ?", [rid])

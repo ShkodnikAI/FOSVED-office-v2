@@ -320,10 +320,10 @@ def test_b7_auto_gate_conditions():
     нижнем регистре (дефект c5b2eff: игла «Toyota» не совпадала никогда)."""
     seg = _segment(EXPERT, "pattern ExpertRunReport(")
     line = next(l for l in seg.splitlines() if "let auto_on = " in l)
-    assert 'contains(skin_block, "Шкурка надета (auto)")' in line
+    assert 'contains(redact(skin_block, "all"), "Шкурка надета (auto)")' in line
     assert "ExpertIsAutomotiveTopic(query) == true" in line
-    assert 'contains(lower(profession_line), "авто")' in line
-    for m in re.finditer(r'contains\((?:lower\([a-z_]+\)|t_q), "([^"]+)"\)', line):
+    assert 'contains(lower(redact(profession_line, "all")), "авто")' in line
+    for m in re.finditer(r'contains\((?:lower\(redact\([a-z_]+, "all"\)\)|t_q), "([^"]+)"\)', line):
         assert m.group(1) == m.group(1).lower(), "игла не в нижнем регистре: " + m.group(0)
     assert "toyota" in line and "bmw" in line and "kia" in line
 

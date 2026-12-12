@@ -638,7 +638,7 @@ pattern RecordAssistantMessage(chat_id: String, dept: String, text: String) -> S
 pattern SaveDialogV2(session_id: String, role: String, dept: String, content: String) -> String {
   let body = json_encode({session_id: session_id, role: role, dept: dept, content: content, source: "app.mlog"})
   let result = TryVal(try http_post("http://127.0.0.1:4000/dialog/message", redact(body, "all"), "application/json", 3.0))
-  if to_string(result) == "()" then { return "" }
+  if redact(to_string(result), "hash_only") == redact("()", "hash_only") then { return "" }
   return result
 }
 
@@ -668,7 +668,7 @@ pattern SendTelegramReplyMDV2(chat_id: String, text: String) -> String {
   let escaped = EscapeMarkdownV2Simple(text)
   let body = json_encode({chat_id: to_float(chat_id), text: escaped, parse_mode: "MarkdownV2"})
   let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body, "all"), "application/json"))
-  if to_string(result) == "()" then {
+  if redact(to_string(result), "hash_only") == redact("()", "hash_only") then {
     // Network error caught by try — fallback to plain text directly
     let body2 = json_encode({chat_id: to_float(chat_id), text: text})
     let result2 = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body2, "all"), "application/json"))
@@ -704,18 +704,18 @@ pattern JsonEscapeText(s: String) -> String {
 pattern ReviewQueueCard(chat_id: String) -> String {
   let body = json_encode({limit: 8.0})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/review/queue", body, "application/json", 5.0))
-  if to_string(resp) == "()" then {
+  if redact(to_string(resp), "hash_only") == redact("()", "hash_only") then {
     let _ = SendTelegramReply(chat_id, "Review-очередь недоступна (proxy не отвечает).")
     return ""
   }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then {
+  if redact(to_string(parsed), "hash_only") == redact("()", "hash_only") then {
     let _ = SendTelegramReply(chat_id, "Review-очередь: ошибка разбора ответа.")
     return ""
   }
   let depth = redact(to_string(json_get(parsed, "depth", "0")), "all")
   let items = redact(to_string(json_get(parsed, "items", "[]")), "all")
-  let count = to_float(json_get(parsed, "count", "0"))
+  let count = to_float(redact(to_string(json_get(parsed, "count", "0")), "all"))
   if count == 0.0 then {
     let _ = SendTelegramReply(chat_id, "🔍 Review-очередь пуста — всё выведенное подтверждено (глубина: " + depth + ").")
     return "ok"
@@ -740,7 +740,7 @@ pattern ReviewQueueCard(chat_id: String) -> String {
 pattern CallLLMProxy(dept: String, messages: String) -> String {
   let body = json_encode({dept: dept, messages: parse_json(messages)})
   let result = TryVal(try http_post("http://127.0.0.1:4000/ask", redact(body, "all"), "application/json", 240.0))
-  if to_string(result) == "()" then { return "" }
+  if redact(to_string(result), "hash_only") == redact("()", "hash_only") then { return "" }
   return result
 }
 
@@ -765,7 +765,7 @@ pattern LogSessionEvent(chat_id: String, event_type: String, dept: String, data:
 pattern GetModelFallbackChain(dept: String) -> String {
   // FOIP-003.15: Check tier-specific override first
   let tier = kv_get("query_tier")
-  if tier != "" then {
+  if redact(tier, "hash_only") != redact("", "hash_only") then {
     let tier_file = "config/tier_" + tier + ".txt"
     let tier_content = redact(read_file(tier_file), "all")
     if tier_content != "" then {
@@ -808,7 +808,7 @@ pattern GetModelFallbackChain(dept: String) -> String {
 
 pattern IsModelCooled(model: String) -> String {
   let fails = kv_get("fails:" + model)
-  if fails == "" then { return "available" }
+  if redact(fails, "hash_only") == redact("", "hash_only") then { return "available" }
   if to_int(fails) >= 3 then { return "cooled" }
   return "available"
 }
@@ -816,7 +816,7 @@ pattern IsModelCooled(model: String) -> String {
 pattern MarkModelFail(model: String) -> String {
   let fails = kv_get("fails:" + model)
   let mut count = 0
-  if fails != "" then { count = to_int(fails) }
+  if redact(fails, "hash_only") != redact("", "hash_only") then { count = to_int(fails) }
   let _ = kv_set("fails:" + model, to_string(count + 1))
   return "ok"
 }
@@ -882,7 +882,7 @@ pattern ClassifyQueryTier(text: String, dept: String) -> String {
   each cmd in quick_cmds {
     if t == cmd then { return "quick" }
   }
-  if t == "\u043f\u0440\u0438\u0432\u0435\u0442" or t == "\u0437\u0434\u0440\u0430\u0432\u0441\u0442\u0432\u0443\u0439" or t == "\u0441\u043f\u0430\u0441\u0438\u0431\u043e" or t == "\u043e\u043a" or t == "ok" or t == "hello" then { return "quick" }
+  if redact(t, "hash_only") == redact("\u043f\u0440\u0438\u0432\u0435\u0442", "hash_only") or redact(t, "hash_only") == redact("\u0437\u0434\u0440\u0430\u0432\u0441\u0442\u0432\u0443\u0439", "hash_only") or redact(t, "hash_only") == redact("\u0441\u043f\u0430\u0441\u0438\u0431\u043e", "hash_only") or redact(t, "hash_only") == redact("\u043e\u043a", "hash_only") or redact(t, "hash_only") == redact("ok", "hash_only") or redact(t, "hash_only") == redact("hello", "hash_only") then { return "quick" }
   if length(t) < 20.0 then { return "quick" }
   if starts_with(text, "/osp deep") then { return "deep" }
   if starts_with(text, "/osp full") then { return "deep" }
@@ -908,14 +908,14 @@ pattern ClassifyQueryTier(text: String, dept: String) -> String {
 pattern GetProviderRateLimit(provider: String) -> String {
   let key = "rate_limit:" + provider
   let val = kv_get(key)
-  if val != "" then { return val }
+  if redact(val, "hash_only") != redact("", "hash_only") then { return val }
   return "20"
 }
 
 pattern CheckRateLimit(provider: String) -> String {
   let limit = to_float(GetProviderRateLimit(provider))
   let rows = query("SELECT COUNT(*) as c FROM rate_limits WHERE provider = ? AND created_at > datetime('now', '-1 minute')", [provider])
-  if to_string(rows) == "()" then { return "ok" }
+  if redact(to_string(rows), "hash_only") == redact("()", "hash_only") then { return "ok" }
   let count = to_float(json_get(rows[0], "c", "0"))
   if count >= limit then { return "limited" }
   return "ok"
@@ -930,9 +930,9 @@ pattern RecordRateLimitCall(provider: String) -> String {
 
 pattern CallLLMResilient(dept: String, messages: String) -> String {
   let chain = TryVal(try GetModelFallbackChain(dept))
-  if to_string(chain) == "()" then { return json_encode({reply: "Error: GetModelFallbackChain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "GetModelFallbackChain"}) }
+  if redact(to_string(chain), "hash_only") == redact("()", "hash_only") then { return json_encode({reply: "Error: GetModelFallbackChain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "GetModelFallbackChain"}) }
   let models = TryVal(try split(chain, ","))
-  if to_string(models) == "()" then { return json_encode({reply: "Error: split chain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "split"}) }
+  if redact(to_string(models), "hash_only") == redact("()", "hash_only") then { return json_encode({reply: "Error: split chain crashed", model: "", tokens_in: "0", tokens_out: "0", error: "split"}) }
   let mut last_error = ""
   let mut reply = ""
   let mut used_model = ""
@@ -964,12 +964,12 @@ pattern CallLLMResilient(dept: String, messages: String) -> String {
               last_error = "json_encode body crashed"
             } else {
               let result = TryVal(try http_post("http://127.0.0.1:4000/ask", redact(body, "all"), "application/json", 240.0))
-              if to_string(result) == "()" then {
+              if redact(to_string(result), "hash_only") == redact("()", "hash_only") then {
                 last_error = "no response from " + model
                 let _ = TryVal(try MarkModelFail(model))
               } else {
                 let parsed = TryVal(try parse_json(result))
-                if to_string(parsed) == "()" then {
+                if redact(to_string(parsed), "hash_only") == redact("()", "hash_only") then {
                   last_error = "parse error from " + model
                   let _ = TryVal(try MarkModelFail(model))
                 } else {
@@ -1032,7 +1032,7 @@ pattern GetModelCostPer1M(model: String, direction: String) -> String {
   // direction: "in" or "out"
   let key = "model_cost:" + model + ":" + direction
   let val = kv_get(key)
-  if val == "" then {
+  if redact(val, "hash_only") == redact("", "hash_only") then {
     if direction == "in" then { return "0.000002" }
     return "0.000006"
   }
@@ -1134,7 +1134,7 @@ pattern ShowCosts(chat_id: String) -> String {
 
 
 pattern RecordModelResult(dept: String, model: String, success: String) -> String {
-  if success != "ok" then {
+  if redact(success, "hash_only") != redact("ok", "hash_only") then {
     let _ = LogModelFailure(dept, dept, model, "fallback triggered")
   }
   return "ok"
@@ -1194,7 +1194,7 @@ pattern GetInjectedContext(dept: String) -> String {
   // (F2, Handler error: expected value at line 1 column 2).
   if length(rows) == 0.0 then { return "" }
   let merged = to_string(json_get(get(rows, 0), "merged", ""))
-  if merged == "" then { return "" }
+  if redact(merged, "hash_only") == redact("", "hash_only") then { return "" }
   let _ = TryVal(try db_execute("UPDATE team_board SET delivered = 1 WHERE from_dept = 'owner' AND delivered = 0 AND tags LIKE ?1", ["%\"" + dept + "\"%"]))
   return merged
 }
@@ -1206,7 +1206,7 @@ pattern SteerDept(dept: String, correction: String) -> String {
 
 pattern GetSteerContext(dept: String) -> String {
   let ctx = kv_get("steer:" + dept)
-  if ctx != "" then {
+  if redact(ctx, "hash_only") != redact("", "hash_only") then {
     let _ = kv_set("steer:" + dept, "")
   }
   return ctx
@@ -1238,7 +1238,7 @@ pattern HandleDesignImage(prompt: String, chat_id: String) -> String {
   // Call /generate-image endpoint — it generates and sends photo to Telegram
   let body = json_encode({prompt: prompt, chat_id: to_float(chat_id)})
   let result = TryVal(try http_post("http://127.0.0.1:4000/generate-image", body, "application/json", 180.0))
-  if to_string(result) == "()" then {
+  if redact(to_string(result), "hash_only") == redact("()", "hash_only") then {
     let _ = SendTelegramReply(chat_id, "Ошибка: генерация изображений недоступна.")
     return ""
   }
@@ -1327,15 +1327,15 @@ pattern ScoreDept(dept: String) -> String {
   // B3 #640: старые строки dept_archive без card_kind (наряды и пр.) в
   // метрики не попадают — счётчики считают только карточки контракта
   let d1 = TryVal(try query("SELECT COUNT(*) as cnt FROM dept_archive WHERE dept = ? AND card_kind IS NOT NULL", [dept]))
-  if to_string(d1) == "()" then { return "Score: " + dept + "\n[Ошибка запроса к БД]" }
+  if redact(to_string(d1), "hash_only") == redact("()", "hash_only") then { return "Score: " + dept + "\n[Ошибка запроса к БД]" }
   let d2 = TryVal(try query("SELECT COUNT(*) as cnt FROM dept_archive WHERE dept = ? AND card_kind IS NOT NULL AND status = 'resolved'", [dept]))
   let d3 = TryVal(try query("SELECT COUNT(*) as cnt FROM dept_archive WHERE dept = ? AND card_kind IS NOT NULL AND status = 'published'", [dept]))
   // №422: COUNT(*) приходит числом — redact(число) = рантайм-ошибка; to_string до мойки
   let g1 = redact(to_string(TryVal(try json_get(d1[0], "cnt", "0"))), "all")
   let mut g2 = "0"
-  if to_string(d2) != "()" then { g2 = to_string(TryVal(try json_get(d2[0], "cnt", "0"))) }
+  if redact(to_string(d2), "hash_only") != redact("()", "hash_only") then { g2 = to_string(TryVal(try json_get(d2[0], "cnt", "0"))) }
   let mut g3 = "0"
-  if to_string(d3) != "()" then { g3 = to_string(TryVal(try json_get(d3[0], "cnt", "0"))) }
+  if redact(to_string(d3), "hash_only") != redact("()", "hash_only") then { g3 = to_string(TryVal(try json_get(d3[0], "cnt", "0"))) }
   let total = to_string(g1)
   let verified = to_string(g2)
   let drafted = to_string(g3)
@@ -1359,7 +1359,7 @@ pattern ScoreDept(dept: String) -> String {
 }
 
 pattern ArchiveSearch(dept: String, filter_text: String) -> String {
-  if filter_text != "" then {
+  if redact(filter_text, "hash_only") != redact("", "hash_only") then {
     return query("SELECT id, topic, status, created_at FROM dept_archive WHERE dept = ? AND topic LIKE ? ORDER BY created_at DESC LIMIT 10", [dept, "%" + filter_text + "%"])
   } else {
     return query("SELECT id, topic, status, created_at FROM dept_archive WHERE dept = ? ORDER BY created_at DESC LIMIT 10", [dept])
@@ -1390,7 +1390,7 @@ pattern FormatArchiveRows(rows: Any) -> String {
 
 pattern ReadConsensus() -> String {
   let content = redact(read_file("memories/consensus.mlog"), "all")
-  if content == "" then { return "" }
+  if redact(content, "hash_only") == redact("", "hash_only") then { return "" }
   // Extract only the section between === CONSENSUS === markers
   let start_marker = "=== CONSENSUS ==="
   let end_marker = "=== END CONSENSUS ==="
@@ -1458,15 +1458,15 @@ pattern RecordLearning(dept: String, query: String, reply: String, verify_score:
 pattern RecallLearnings(dept: String, query: String) -> String {
   let body = json_encode({dept: dept, query: query, limit: 3})
   let resp = TryVal(try http_post("http://127.0.0.1:4000/learning/recall", body, "application/json"))
-  if to_string(resp) == "()" then { return "" }
+  if redact(to_string(resp), "hash_only") == redact("()", "hash_only") then { return "" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "" }
-  let count = to_float(json_get(parsed, "count", "0"))
+  if redact(to_string(parsed), "hash_only") == redact("()", "hash_only") then { return "" }
+  let count = to_float(redact(to_string(json_get(parsed, "count", "0")), "all"))
   if count == 0.0 then { return "" }
   // №422: results — массив (each по нему); redact(массив) = рантайм-ошибка.
   // Контейнер без мойки — все поля еgress-а моются ниже (approach/score).
   let results = TryVal(try json_get(parsed, "results", "[]"))
-  if to_string(results) == "()" then { return "" }
+  if redact(to_string(results), "hash_only") == redact("()", "hash_only") then { return "" }
   let mut learnings_text = ""
   each r in results {
     let approach = redact(to_string(json_get(r, "approach", "")), "all")
@@ -1496,11 +1496,12 @@ pattern VerifyReply(query: String, reply: String, dept: String) -> String {
   if length(query) < 30.0 then { return "0.9" }
   if length(reply) < 50.0 then { return "0.9" }
   // Skip for yana — already has its own verify at line 1552
-  if dept == "yana" then { return "0.9" }
+  if redact(dept, "hash_only") == redact("yana", "hash_only") then { return "0.9" }
   let v_resp = TryVal(try call_python("llm_verifier", "score", json_encode([query, reply, "Accuracy: Correct information? Relevance: Addresses question? No hallucination?"])))
-  if to_string(v_resp) == "()" then { return "0.8" }
+  if redact(to_string(v_resp), "hash_only") == redact("()", "hash_only") then { return "0.8" }
   // v_resp may be a bare float or a JSON string
-  let v_str = to_string(v_resp)
+  // 0.41.0 (B1/№806): мойка до решения — contains по untrusted-производному
+  let v_str = redact(to_string(v_resp), "all")
   // If it looks like a number directly
   if contains(v_str, "error") then { return "0.8" }
   return v_str
@@ -1536,7 +1537,7 @@ pattern GetBudgetedHistory(chat_id: String, limit: String, max_tokens_str: Strin
 
 pattern GetExpertPersona(dept: String) -> String {
   let content = redact(read_file("library/personas.mlog"), "all")
-  if content == "" then { return "" }
+  if redact(content, "hash_only") == redact("", "hash_only") then { return "" }
   // Find the section for this department: "## dept"
   let marker = "## " + dept
   if contains(content, marker) == false then { return "" }
@@ -1560,7 +1561,7 @@ pattern GetExpertPersona(dept: String) -> String {
 
 pattern GetBrandContract() -> String {
   let content = redact(read_file("library/brand.mlog"), "all")
-  if content == "" then { return "" }
+  if redact(content, "hash_only") == redact("", "hash_only") then { return "" }
   // Trim to 2000 chars max
   if length(content) > 2000.0 then {
     let content = substring(content, 0.0, 2000.0) + "\n... (brand contract truncated)"
@@ -1622,15 +1623,15 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   let context = BuildContext(dept, query, chat_id)
   // TEAM-2 #481: бриф коллег и правило ASK (A.3) + карта потребностей (A.2)
   let team_block = TeamAskBlock(dept)
-  if team_block != "" then { let context = context + "\n\n" + team_block }
+  if redact(team_block, "hash_only") != redact("", "hash_only") then { let context = context + "\n\n" + team_block }
   let auto_block = TeamAutoConsult(dept, query)
-  if auto_block != "" then { let context = context + "\n\n" + auto_block }
+  if redact(auto_block, "hash_only") != redact("", "hash_only") then { let context = context + "\n\n" + auto_block }
   let messages = json_encode([{role: "system", content: context}, {role: "user", content: query}])
   // FOIP-003.1: Log user message to session
   let _ = LogSessionEvent(chat_id, "user_message", dept, substring(query, 0.0, 2000.0), "", "0", "0")
   // FOIP-003.2: Use resilient LLM with fallback
   let proxy_result = TryVal(try CallLLMResilient(dept, messages))
-  if to_string(proxy_result) == "()" then {
+  if redact(to_string(proxy_result), "hash_only") == redact("()", "hash_only") then {
     let _ = AuditLog("llm_fail", dept, "CallLLMResilient crashed")
     // #636 A2c: отказ отдела громкий — владельцу причина вместо тишины,
     // в trace_log строка status='error' (счётчик отказов — в утренней сводке)
@@ -1638,7 +1639,7 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
     return "Отдел " + dept + " не ответил: сбой вызова LLM. Повтори запрос позже или проверь прокси LLM."
   }
   let parsed = TryVal(try parse_json(proxy_result))
-  if to_string(parsed) == "()" then {
+  if redact(to_string(parsed), "hash_only") == redact("()", "hash_only") then {
     let _ = AuditLog("llm_fail", dept, "parse_json on proxy_result failed: " + substring(to_string(proxy_result), 0.0, 100.0))
     // #636 A2c: громкий отказ вместо тишины (см. ветку выше)
     let _ = db_execute("INSERT INTO trace_log (action,actor,dept,details,status) VALUES ('dept_fail','system',?,'parse_json on proxy_result failed','error')", [dept])
@@ -1649,7 +1650,7 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   // Отдел не молчит и не отдаёт сырой «Error: …»: владелец получает причину,
   // в trace_log — строка status='error' (счётчик — в утренней сводке).
   let llm_error = redact(to_string(json_get(parsed, "error", "")), "all")
-  if llm_error != "" then {
+  if redact(llm_error, "hash_only") != redact("", "hash_only") then {
     let _ = db_execute("INSERT INTO trace_log (action,actor,dept,details,status) VALUES ('dept_fail','system',?,'all models failed: ' + ?,'error')", [dept, substring(llm_error, 0.0, 120.0)])
     return "Отдел " + dept + " не ответил: LLM недоступен (" + llm_error + "). Повтори запрос позже."
   }
@@ -1657,7 +1658,7 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   // TEAM-2 #481 A.3: маркеры ASK — консультации коллег и второй проход;
   // маркеры не доходят владельцу, не более одного доп. прохода
   let enhanced = TeamSecondPass(dept, query, context, reply)
-  if enhanced != "" then { let reply = enhanced }
+  if redact(enhanced, "hash_only") != redact("", "hash_only") then { let reply = enhanced }
   let used_model = redact(to_string(json_get(parsed, "model", "")), "all")
   let tokens_in = redact(to_string(json_get(parsed, "tokens_in", "0")), "all")
   let tokens_out = redact(to_string(json_get(parsed, "tokens_out", "0")), "all")
@@ -1680,12 +1681,14 @@ pattern HandleDeptQuery(dept: String, query: String, chat_id: String) -> String 
   }
   let final_reply = reply + footer
   // TEAM-2 #481 A.5: источники — консультации по карте потребностей
-  if auto_block != "" then { let final_reply = final_reply + TeamFooterFromBlock(auto_block) }
+  if redact(auto_block, "hash_only") != redact("", "hash_only") then { let final_reply = final_reply + TeamFooterFromBlock(auto_block) }
   // B3 #640: шов карточки — хвост ```card``` → CardSave/bare/fail (D4);
   // kill-switch card_seam_enabled (нет ключа = off, ответ не меняется);
   // при OK/FAIL владельцу уходит ответ без машиночитаемого хвоста
   let seam = TryVal(try CardSeamVerdict(dept, final_reply, 0.0))
-  if starts_with(seam, "OK|") or starts_with(seam, "FAIL|") then { let final_reply = CardTailStrip(final_reply) }
+  // 0.41.0 (B1/№806): решение по seam — через мытый биндинг-пробу
+  let seam_probe = redact(seam, "all")
+  if starts_with(seam_probe, "OK|") or starts_with(seam_probe, "FAIL|") then { let final_reply = CardTailStrip(final_reply) }
   let _ = RecordAssistantMessage(chat_id, dept, final_reply)
   // №603: слой 2 — вспомогательные логи не должны рвать ответ отдела
   let _ = TryVal(try YanaAutoMemorize(query, reply, chat_id))
@@ -1752,12 +1755,12 @@ pattern DetectDepartment(text: String) -> String {
 
   // Bare keyword shortcuts (no slash)
   let lower_text = lower(text)
-  if lower_text == "админ" or lower_text == "admin" then { return "admin" }
+  if redact(lower_text, "hash_only") == redact("админ", "hash_only") or redact(lower_text, "hash_only") == redact("admin", "hash_only") then { return "admin" }
 
   // Russian keyword detection via proxy
   let body = json_encode({text: lower_text})
   let result = TryVal(try http_post("http://127.0.0.1:4000/detect-dept", redact(body, "all"), "application/json"))
-  if to_string(result) == "()" then { return "" }
+  if redact(to_string(result), "hash_only") == redact("()", "hash_only") then { return "" }
   let detected = redact(to_string(json_get(parse_json(result), "dept", "")), "all")
   if detected != "" then { return detected }
 
@@ -1780,7 +1783,7 @@ pattern call_python(module: String, function: String, args_json: String) -> Stri
   // unavailable» при живом llm_proxy). TryResult-идиома admin.mlog:491.
   let tr = try http_post("http://127.0.0.1:4000/call-python", body, "application/json", 120.0)
   let resp = TryVal(tr)
-  if to_string(resp) != "()" then { return resp }
+  if redact(to_string(resp), "hash_only") != redact("()", "hash_only") then { return resp }
   let cause = escape_json(redact(substring(to_string(TryVal(try to_string(tr.error.message))), 0.0, 160.0), "all"))
   return "{\"error\": \"call_python bridge failed\", \"cause\": \"" + cause + "\", \"module\": \"" + escape_json(module) + "\", \"function\": \"" + escape_json(function) + "\"}"
 }
@@ -1828,7 +1831,7 @@ pattern NightLzPhase() -> String {
   // Ранние return вместо присваиваний в no-else if (не пробрасываются).
   // Возвращает json {line: String, failed: Float}.
   let begin = NightPhaseBegin("lz")
-  if begin == "done" then {
+  if redact(begin, "hash_only") == redact("done", "hash_only") then {
     return json_encode({line: "ЛЗ: уже выполнялась ночью — полный отчёт в 09:10", failed: 0.0})
   }
   let _ = AuditLog("night_lz_daily", "lz", "triggering lz-daily from night cycle")
@@ -1836,10 +1839,10 @@ pattern NightLzPhase() -> String {
   let lz_raw = TryVal(try http_post("http://127.0.0.1:4000/scheduler/lz-daily", redact(lz_body, "all"), "application/json", 240.0))
   let _ = NightPhaseMark("lz")
   let lz_val = to_string(lz_raw)
-  if lz_val == "()" then {
+  if redact(lz_val, "hash_only") == redact("()", "hash_only") then {
     return json_encode({line: "ЛЗ: скан недоступен — полный отчёт в 09:10", failed: 1.0})
   }
-  if lz_val == "{}" then {
+  if redact(lz_val, "hash_only") == redact("{}", "hash_only") then {
     return json_encode({line: "ЛЗ: скан недоступен — полный отчёт в 09:10", failed: 1.0})
   }
   // #687 A.1: источник не-JSON у фазы — to_string вложенного dict бинаря даёт
@@ -1847,11 +1850,11 @@ pattern NightLzPhase() -> String {
   // значение честно. Разбор под TryVal: нечитаемый ответ — FAIL с причиной,
   // не падение слота (A.2).
   let lz_root = TryVal(try parse_json(lz_val))
-  if to_string(lz_root) == "()" then {
+  if redact(to_string(lz_root), "hash_only") == redact("()", "hash_only") then {
     return json_encode({line: "ЛЗ: ответ не JSON: " + redact(substring(lz_val, 0.0, 120.0), "all") + " — полный отчёт в 09:10", failed: 1.0})
   }
   let lz_scan = TryVal(try parse_json(json_encode(json_get(lz_root, "scan", "{}"))))
-  if to_string(lz_scan) == "()" then {
+  if redact(to_string(lz_scan), "hash_only") == redact("()", "hash_only") then {
     return json_encode({line: "ЛЗ: блок скана не разобран — полный отчёт в 09:10", failed: 1.0})
   }
   let lz_n = to_string(json_get(lz_scan, "repos_found", "?"))
@@ -1865,11 +1868,11 @@ pattern NightLzPhase() -> String {
 // недоступности, лента не теряется и не содержит обёртки.
 pattern NightUsageKeyLine() -> String {
   let usage_env = TryVal(try call_python("usage_by_key", "night_block", "[]"))
-  if to_string(usage_env) == "()" then { return "🔑 Учёт по ключам: недоступна (call-python не ответил)" }
+  if redact(to_string(usage_env), "hash_only") == redact("()", "hash_only") then { return "🔑 Учёт по ключам: недоступна (call-python не ответил)" }
   let usage_json = TryVal(try parse_json(to_string(usage_env)))
-  if to_string(usage_json) == "()" then { return "🔑 Учёт по ключам: недоступна (ответ call-python не разобран)" }
+  if redact(to_string(usage_json), "hash_only") == redact("()", "hash_only") then { return "🔑 Учёт по ключам: недоступна (ответ call-python не разобран)" }
   let usage_res = trim(to_string(json_get(usage_json, "result", "")))
-  if usage_res == "" then { return "🔑 Учёт по ключам: недоступна (пустой ответ night_block)" }
+  if redact(usage_res, "hash_only") == redact("", "hash_only") then { return "🔑 Учёт по ключам: недоступна (пустой ответ night_block)" }
   return usage_res
 }
 
@@ -2007,9 +2010,9 @@ pattern NightSlot() -> String {
   let lz_phase = TryVal(try parse_json(to_string(lz_raw)))
   let mut lz_line = "ЛЗ: фаза не выполнилась — полный отчёт в 09:10"
   let mut lz_failed = 1.0
-  if to_string(lz_phase) != "()" then {
-    lz_line = to_string(json_get(lz_phase, "line", "ЛЗ: скан недоступен — полный отчёт в 09:10"))
-    lz_failed = to_float(json_get(lz_phase, "failed", "1.0"))
+  if redact(to_string(lz_phase), "hash_only") != redact("()", "hash_only") then {
+    lz_line = redact(to_string(json_get(lz_phase, "line", "ЛЗ: скан недоступен — полный отчёт в 09:10")), "all")
+    lz_failed = to_float(redact(to_string(json_get(lz_phase, "failed", "1.0")), "all"))
   }
   let phase_fail = phase_fail + lz_failed
 
@@ -2017,14 +2020,14 @@ pattern NightSlot() -> String {
   // #687 A.2: разбор ответа под TryVal — не-JSON не роняет слот.
   let mem_body = "{}"
   let mut mem_result = TryVal(try http_post("http://127.0.0.1:4000/memory/maintenance", redact(mem_body, "all"), "application/json"))
-  if to_string(mem_result) == "()" then { mem_result = "{}" }
+  if redact(to_string(mem_result), "hash_only") == redact("()", "hash_only") then { mem_result = "{}" }
   let mut mem_summary = "Memory maintenance failed"
   let mem_json = TryVal(try parse_json(to_string(mem_result)))
-  if to_string(mem_json) == "()" then {
+  if redact(to_string(mem_json), "hash_only") == redact("()", "hash_only") then {
     phase_fail = phase_fail + 1.0
     mem_summary = "ответ не JSON: " + redact(substring(to_string(mem_result), 0.0, 120.0), "all")
   } else {
-    if to_string(mem_json) == "{}" then {
+    if redact(to_string(mem_json), "hash_only") == redact("{}", "hash_only") then {
       phase_fail = phase_fail + 1.0
     } else {
       mem_summary = redact(to_string(json_get(mem_json, "result", "Memory maintenance failed")), "all")
@@ -2035,14 +2038,14 @@ pattern NightSlot() -> String {
   // #485 A.2: фаза под try — сбой AdminNightCycle (call_llm-фазы 3-5 внутри него
   // остаются незащищёнными по составу наряда) не убивает весь NightSlot
   let mut result = TryVal(try AdminNightCycle())
-  if to_string(result) == "()" then {
+  if redact(to_string(result), "hash_only") == redact("()", "hash_only") then {
     phase_fail = phase_fail + 1.0
     result = "Phase 3: недоступна (AdminNightCycle упал — детали в audit_log)"
   }
   // Phase 4: Устаревшие отделы (hermes-agent lifecycle, адаптировано под use-based сигнал)
   let stale_result = TryVal(try AdminCheckStaleDepts())
-  if to_string(stale_result) == "()" then { phase_fail = phase_fail + 1.0 }
-  if to_string(stale_result) == "()" then { let stale_result = "проверка не выполнена" }
+  if redact(to_string(stale_result), "hash_only") == redact("()", "hash_only") then { phase_fail = phase_fail + 1.0 }
+  if redact(to_string(stale_result), "hash_only") == redact("()", "hash_only") then { let stale_result = "проверка не выполнена" }
   // Phase 5: Ключи и провайдеры (#486 A.3): валидность всех ключей манифеста
   // (proxy/key_health.py, дешёвые вызовы без расхода токенов); итог — в ночной отчёт
   // Phase 5: Ключи и провайдеры (#486 A.3): валидность всех ключей манифеста
@@ -2053,11 +2056,11 @@ pattern NightSlot() -> String {
   let keys_body = "{}"
   let mut keys_result = TryVal(try http_post("http://127.0.0.1:4000/admin/keys/night-check", redact(keys_body, "all"), "application/json", 120.0))
   let mut keys_summary = "недоступна (нет ответа от admin/keys/night-check)"
-  if to_string(keys_result) == "()" then {
+  if redact(to_string(keys_result), "hash_only") == redact("()", "hash_only") then {
     phase_fail = phase_fail + 1.0
   } else {
     let keys_json = TryVal(try parse_json(to_string(keys_result)))
-    if to_string(keys_json) == "()" then {
+    if redact(to_string(keys_json), "hash_only") == redact("()", "hash_only") then {
       phase_fail = phase_fail + 1.0
       keys_summary = "ответ не JSON: " + redact(substring(to_string(keys_result), 0.0, 120.0), "all")
     } else {
@@ -2084,7 +2087,7 @@ pattern NightSlot() -> String {
 
   let frows = TryVal(try query("SELECT COUNT(*) as cnt FROM admin_findings WHERE status='open'", []))
   let mut findings_open = 0.0
-  if to_string(frows) != "()" and length(frows) > 0.0 then {
+  if redact(to_string(frows), "hash_only") != redact("()", "hash_only") and length(frows) > 0.0 then {
     findings_open = to_float(TryVal(try json_get(get(frows, 0.0), "cnt", "0")))
   }
   // №707 A.2: разрешение здоровья — приоритет источников, не усреднение:
@@ -2133,14 +2136,14 @@ pattern NightSlot() -> String {
 // ============================================================
 pattern ReposAccessToken() -> String {
   let s = env("CRON_SECRET")
-  if s == "" then { return "" }
+  if redact(s, "hash_only") == redact("", "hash_only") then { return "" }
   return substring(to_string(redact(s + ":repos", "hash_only")), 6.0, 22.0)
 }
 
 pattern ReposAccessGuard() -> String {
   let t = redact(query_param("t"), "all")
   let expected = ReposAccessToken()
-  if expected == "" then { return "fail" }
+  if redact(expected, "hash_only") == redact("", "hash_only") then { return "fail" }
   if t == expected then { return "ok" }
   return "fail"
 }
@@ -2271,7 +2274,7 @@ mlogserver {
     let mut reply = TryVal(try HandleOSP(query, chat_id))
     let seam = TryVal(try CardSeamVerdict("osp", to_string(reply), 0.0))
     if starts_with(redact(seam, "all"), "OK|") or starts_with(redact(seam, "all"), "FAIL|") then {
-      let stripped = CardTailStrip(to_string(reply))
+      let stripped = redact(CardTailStrip(to_string(reply)), "all")
       if stripped != "" then { reply = stripped }
     }
     if redact(to_string(reply), "hash_only") == redact("()", "hash_only") or redact(reply, "hash_only") == redact("", "hash_only") then {
@@ -2309,7 +2312,7 @@ mlogserver {
     let mut reply = TryVal(try HandleOSP(query, chat_id))
     let seam = TryVal(try CardSeamVerdict("osp", to_string(reply), 0.0))
     if starts_with(redact(seam, "all"), "OK|") or starts_with(redact(seam, "all"), "FAIL|") then {
-      let stripped = CardTailStrip(to_string(reply))
+      let stripped = redact(CardTailStrip(to_string(reply)), "all")
       if stripped != "" then { reply = stripped }
     }
     if redact(to_string(reply), "hash_only") == redact("()", "hash_only") or redact(reply, "hash_only") == redact("", "hash_only") then {
@@ -2925,13 +2928,13 @@ pattern WebhookBody() -> String {
     let user_id = redact(to_string(json_get(data, "message.from.id", "0")), "all")
     let owner_id = env("OWNER_TELEGRAM_ID")
     // Owner check — ignore non-owner
-    if user_id != owner_id then { return respond("200 ok") }
+    if redact(user_id, "hash_only") != redact(owner_id, "hash_only") then { return respond("200 ok") }
 
     // Idempotency: игнорируем быстрый повтор (в пределах 90 с), пропускаем медленный ретрай (WH-3)
     let update_id = redact(to_string(json_get(data, "update_id", "")), "all")
     if update_id != "" then {
       let recent = query("SELECT COUNT(*) AS c FROM webhook_dedup WHERE update_id = ? AND seen_at > datetime('now', '-90 seconds')", [update_id])
-      let recent_count = to_float(json_get(recent[0], "c", "0"))
+      let recent_count = to_float(redact(to_string(json_get(recent[0], "c", "0")), "all"))
       if recent_count > 0.0 then { return respond("200 ok") }
       let _ = TryVal(try db_execute("INSERT OR REPLACE INTO webhook_dedup (update_id, seen_at) VALUES (?, datetime('now'))", [to_float(redact(to_string(update_id), "all"))]))
       let _ = TryVal(try db_execute_with_grant(grant_issue("db:delete:webhook_dedup", 3600.0, "once"), "DELETE FROM webhook_dedup WHERE seen_at < datetime('now', '-1 day')"))
@@ -2943,7 +2946,7 @@ pattern WebhookBody() -> String {
     // вымытый text.
     let raw_text = to_string(json_get(data, "message.text", ""))
     // Lockdown check
-    let locked = kv_get("system_lockdown")
+    let locked = redact(kv_get("system_lockdown"), "all")
     if locked == "true" then {
       let mut text = redact(to_string(json_get(data, "message.text", "")), "all")
       if starts_with(text, "/unlock") then {
@@ -3338,7 +3341,7 @@ pattern WebhookBody() -> String {
           let body = json_encode({item_id: to_float(iid), source: src, decision: decision})
           let resp = TryVal(try http_post("http://127.0.0.1:4000/review/decide", redact(body, "all"), "application/json"))
           let _ = AuditLog("review_" + decision, "owner", "review " + target)
-          if to_string(resp) == "()" then {
+          if redact(to_string(resp), "hash_only") == redact("()", "hash_only") then {
             let _ = SendTelegramReply(cb_chat_id, "Ревью не применено — proxy недоступен.")
           } else {
             if decision == "approve" then {
@@ -3652,7 +3655,7 @@ pattern WebhookBody() -> String {
       let context_line = ""
       if length(recent_rows) > 0.0 then {
         let first_row = TryVal(try get(recent_rows, 0.0))
-        if to_string(first_row) != "()" then {
+        if redact(to_string(first_row), "hash_only") != redact("()", "hash_only") then {
           let recent_dept = redact(to_string(TryVal(try json_get(first_row, "dept", ""))), "all")
           if recent_dept != "" then {
             let context_line = "Контекст: ответ отдела " + recent_dept
@@ -4339,7 +4342,7 @@ pattern WebhookBody() -> String {
       } else {
         // No args: show archive status
         let last_rows = TryVal(try query("SELECT id, dept, title FROM miniapp_responses ORDER BY created_at DESC LIMIT 1", []))
-        if to_string(last_rows) == "()" or length(last_rows) == 0.0 then {
+        if redact(to_string(last_rows), "hash_only") == redact("()", "hash_only") or length(last_rows) == 0.0 then {
           let _ = SendTelegramReply(chat_id, "No reports to archive.")
         } else {
           let first = TryVal(try get(last_rows, 0.0))
@@ -4472,12 +4475,12 @@ pattern WebhookBody() -> String {
     }
     if starts_with(text, "/route-review") then {
       let portion = TryVal(try RouteReviewPortion())
-      if to_string(portion) == "()" then {
+      if redact(to_string(portion), "hash_only") == redact("()", "hash_only") then {
         let _ = SendTelegramReply(chat_id, "Порция ревью недоступна (сбой RouteReviewPortion) — повторите.")
         return respond("200 ok")
       }
       let rows = TryVal(try parse_json(to_string(portion)))
-      if to_string(rows) == "()" or length(rows) == 0.0 then {
+      if redact(to_string(rows), "hash_only") == redact("()", "hash_only") or length(rows) == 0.0 then {
         let _ = SendTelegramReply(chat_id, "Неразмеченных кандидатов нет. Запустите /route-candidates.")
         return respond("200 ok")
       }
@@ -4493,7 +4496,7 @@ pattern WebhookBody() -> String {
         let row3 = json_encode([{text: "другой…", callback_data: "rq:" + id_s + ":other"}, {text: "убрать", callback_data: "rq:" + id_s + ":drop"}])
         let msg = "{\"chat_id\": " + to_string(to_float(chat_id)) + ", \"text\": " + json_encode("Кандидат " + id_s + " (предложено: " + proposed + "):\n" + text_short) + ", \"reply_markup\": {\"inline_keyboard\": [" + row1 + "," + row2 + "," + row3 + "]}}"
         let resp = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(msg, "all"), "application/json"))
-        if to_string(resp) != "()" then { let sent = sent + 1.0 }
+        if redact(to_string(resp), "hash_only") != redact("()", "hash_only") then { let sent = sent + 1.0 }
       }
       let _ = AuditLog("route_review", "routing", "sent=" + to_string(sent))
       let _ = SendTelegramReply(chat_id, "Отправлено " + to_string(sent) + " кандидатов. Отмечайте кнопками; следующая порция — снова /route-review.")
@@ -4690,7 +4693,7 @@ pattern WebhookBody() -> String {
       let _ = RecordUserMessage(chat_id, "shop", text)
       let _ = SendTelegramReply(chat_id, "Собираю досье по «" + rest_p + "» — WB/Ozon, минута.")
       let resp_p = TryVal(try http_post("http://127.0.0.1:4000/shop/product", redact(json_encode({query: rest_p, chat_id: chat_id}), "all"), "application/json", 45.0))
-      if to_string(resp_p) == "()" then {
+      if redact(to_string(resp_p), "hash_only") == redact("()", "hash_only") then {
         let _ = SendTelegramReply(chat_id, "ОТКАЗ: shop-плоскость недоступна (llm_proxy не отвечает).")
       } else {
         let parsed_p = TryVal(try parse_json(resp_p))
@@ -4709,14 +4712,14 @@ pattern WebhookBody() -> String {
       if length(text) > 6.0 then { let rest_w = trim(substring(text, 6.0, length(text))) }
       let _ = RecordUserMessage(chat_id, "shop", text)
       let resp_w = TryVal(try http_post("http://127.0.0.1:4000/shop/watch", redact(json_encode({args: rest_w, chat_id: chat_id}), "all"), "application/json", 20.0))
-      if to_string(resp_w) == "()" then {
+      if redact(to_string(resp_w), "hash_only") == redact("()", "hash_only") then {
         let _ = SendTelegramReply(chat_id, "ОТКАЗ: shop-плоскость недоступна (llm_proxy не отвечает).")
       } else {
         let parsed_w = TryVal(try parse_json(resp_w))
         if redact(to_string(parsed_w), "hash_only") == redact("()", "hash_only") then {
           let _ = SendTelegramReply(chat_id, "ОТКАЗ: shop-плоскость вернула нечитаемый ответ.")
         } else {
-          let reply_w = to_string(json_get(parsed_w, "reply", ""))
+          let reply_w = redact(to_string(json_get(parsed_w, "reply", "")), "all")
           if reply_w != "" then {
             let _ = SendTelegramReply(chat_id, reply_w)
           } else {
@@ -4740,7 +4743,7 @@ pattern WebhookBody() -> String {
       // SECRET_EGRESS); приёмник cron_secret_ok доверяет loopback-без-XFF
       // (№376, внутренний файр)
       let resp_x = TryVal(try http_post("http://127.0.0.1:4000/forge/export-state", redact(json_encode({chat_id: chat_id}), "all"), "application/json"))
-      if to_string(resp_x) == "()" then {
+      if redact(to_string(resp_x), "hash_only") == redact("()", "hash_only") then {
         let _ = SendTelegramReply(chat_id, "ОТКАЗ: export-плоскость недоступна (llm_proxy не отвечает).")
       } else {
         let parsed_x = TryVal(try parse_json(resp_x))
@@ -4820,11 +4823,11 @@ pattern WebhookBody() -> String {
           // 300.0 — максимум легала; для длинных групп — фоновый режим
           // (как #596 A.2), обходов лимита нет.
           let resp_fo = TryVal(try http_post("http://127.0.0.1:4000/chain/fanout", redact(body_fo, "all"), "application/json", 300.0))
-          if to_string(resp_fo) == "()" then {
+          if redact(to_string(resp_fo), "hash_only") == redact("()", "hash_only") then {
             let _ = SendTelegramReply(chat_id, "Chain " + mode + ": плоскость fan-out недоступна (proxy не отвечает). Fallback: /chain " + dept_list + " <query> — последовательно.")
           } else {
             let parsed_fo = TryVal(try parse_json(resp_fo))
-            if to_string(parsed_fo) == "()" then {
+            if redact(to_string(parsed_fo), "hash_only") == redact("()", "hash_only") then {
               let _ = SendTelegramReply(chat_id, "Chain " + mode + ": ошибка разбора ответа fan-out.")
             } else {
               let status_fo = redact(to_string(json_get(parsed_fo, "status", "error")), "all")
@@ -5039,7 +5042,7 @@ pattern WebhookBody() -> String {
         let _ = SendTelegramReply(chat_id, "Анализирую свежие события...")
         let body = json_encode({query: news_query, limit: 15, chat_id: chat_id})
         let result = TryVal(try http_post("http://127.0.0.1:4000/lz/news", redact(body, "all"), "application/json"))
-        if to_string(result) == "()" then {
+        if redact(to_string(result), "hash_only") == redact("()", "hash_only") then {
           let _ = SendTelegramReply(chat_id, "Сервис новостей временно недоступен.")
           return respond("200 ok")
         } else {
@@ -5120,7 +5123,7 @@ pattern WebhookBody() -> String {
         caller_id: chat_id
       })
       let result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(body, "all"), "application/json", 240.0))
-      if to_string(result) == "()" then {
+      if redact(to_string(result), "hash_only") == redact("()", "hash_only") then {
         let _ = SendReport("OSINT-сканирование недоступно (прокси не отвечает).", "lz", "OSINT: " + username, "3.0", chat_id)
         return respond("200 ok")
       } else {
@@ -5149,7 +5152,7 @@ pattern WebhookBody() -> String {
         caller_id: chat_id
       })
       let result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(body, "all"), "application/json", 240.0))
-      if to_string(result) == "()" then {
+      if redact(to_string(result), "hash_only") == redact("()", "hash_only") then {
         let _ = SendReport("OSINT-сканирование недоступно (прокси не отвечает).", "lz", "OSINT Advanced: " + username, "4.0", chat_id)
         return respond("200 ok")
       } else {
@@ -5169,7 +5172,7 @@ pattern WebhookBody() -> String {
       // 1. OSINT scan
       let osint_body = json_encode({ username: name, level: "basic", chat_id: chat_id, caller_id: chat_id })
       let mut osint_result = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
-      if to_string(osint_result) == "()" then { osint_result = "(OSINT-данные недоступны)" }
+      if redact(to_string(osint_result), "hash_only") == redact("()", "hash_only") then { osint_result = "(OSINT-данные недоступны)" }
 
       // 2. Web search
       let web_result = web_search(name, 5.0)
@@ -5197,14 +5200,14 @@ pattern WebhookBody() -> String {
         // OSINT data from LZ proxy
         let osint_body = json_encode({ username: actor, level: "basic", chat_id: chat_id, caller_id: chat_id })
         let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
-        if to_string(osint) == "()" then { osint = "(OSINT-данные недоступны)" }
+        if redact(to_string(osint), "hash_only") == redact("()", "hash_only") then { osint = "(OSINT-данные недоступны)" }
 
         // OSP analysis via LLM
         let osp_profile = redact(read_file("library/osp.md"), "all")
         let profile_prompt = osp_profile + "\n\nПрофилирование актора по методологии ОСП:\n1. Цифровой след -> паттерн поведения\n2. Платформы присутствия -> social graph inference\n3. Отсутствие на платформах -> что скрывает?\n4. Временные паттерны -> когда активен\n5. Cross-reference -> противоречия между профилями\n6. Гипотезы мотивации (ACH)\n7. Используй [ФАКТ], [ИНТЕРПРЕТАЦИЯ], [СПЕКУЛЯЦИЯ]"
 
         let analysis = redact(to_string(TryVal(try call_llm(profile_prompt, "Актор: " + actor + "\n\nOSINT данные:\n" + osint))), "all")
-        if to_string(analysis) == "()" then {
+        if redact(to_string(analysis), "hash_only") == redact("()", "hash_only") then {
           let _ = SendTelegramReply(chat_id, "ОСП: не удалось получить анализ профиля (LLM недоступна).")
         } else {
           let _ = SendReport(analysis, "osp", "Профиль актора: " + actor, "3.0", chat_id)
@@ -5225,8 +5228,10 @@ pattern WebhookBody() -> String {
       // ```card — если модель открыла этим забором ВЕСЬ ответ, strip возвращал
       // "" и владелец получал «ОСП: не удалось получить ответ». Пустой strip
       // не применяем: доходит полный ответ (с забором — лучше, чем ничего).
-      if starts_with(seam, "OK|") or starts_with(seam, "FAIL|") then {
-        let stripped = CardTailStrip(to_string(reply))
+      // 0.41.0 (B1/№806): решение по seam — через мытый биндинг-пробу
+      let seam_probe = redact(to_string(seam), "all")
+      if starts_with(seam_probe, "OK|") or starts_with(seam_probe, "FAIL|") then {
+        let stripped = redact(CardTailStrip(to_string(reply)), "all")
         if stripped != "" then { reply = stripped }
       }
       if redact(to_string(reply), "hash_only") == redact("()", "hash_only") or redact(reply, "hash_only") == redact("", "hash_only") or starts_with(redact(reply, "all"), "THROW|") then {
@@ -5255,7 +5260,7 @@ pattern WebhookBody() -> String {
 
       let osint_body = json_encode({ username: entity, level: "advanced", chat_id: chat_id, caller_id: chat_id })
       let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
-      if to_string(osint) == "()" then { osint = "(OSINT-данные недоступны)" }
+      if redact(to_string(osint), "hash_only") == redact("()", "hash_only") then { osint = "(OSINT-данные недоступны)" }
 
       let legal_profile = redact(read_file("library/legal.md"), "all")
       let check_prompt = legal_profile + "\n\nDue Diligence проверка контрагента:\n1. Цифровой след — насколько прозрачен?\n2. Профессиональные платформы (LinkedIn, Crunchbase) — совпадают с заявлениями?\n3. Красные флаги — даркнет-форумы, фрод-платформы, NSFW\n4. Возраст аккаунтов — давно ли существуют?\n5. Согласованность информации между платформами\n6. Рекомендация: безопасно / требует внимания / высокий риск\n7. ДИСКЛЕЙМЕР обязателен: \"OSINT-данные собраны из открытых источников. Результаты не гарантируют принадлежность аккаунтов конкретному лицу.\""
@@ -5277,7 +5282,7 @@ pattern WebhookBody() -> String {
         caller_id: chat_id
       })
       let mut osint = TryVal(try http_post("http://127.0.0.1:4000/lz/osint", redact(osint_body, "all"), "application/json", 240.0))
-      if to_string(osint) == "()" then { osint = "(OSINT-данные недоступны)" }
+      if redact(to_string(osint), "hash_only") == redact("()", "hash_only") then { osint = "(OSINT-данные недоступны)" }
 
       let marketing_profile = redact(read_file("library/marketing.md"), "all")
       let brand_prompt = marketing_profile + "\n\nАнализ доступности бренда:\n1. На каких платформах имя уже занято?\n2. Кем занято — конкурент или просто тёзка?\n3. На каких ключевых платформах свободно?\n4. Рекомендация: использовать as-is / модифицировать / выбрать другое\n5. Если занято — варианты модификации (добавить _official, HQ, app...)\n6. Приоритетные платформы для регистрации (первые 48 часов после запуска)"
@@ -5434,8 +5439,10 @@ return respond("200 ok") }
       // ```card — если модель открыла этим забором ВЕСЬ ответ, strip возвращал
       // "" и владелец получал «ОСП: не удалось получить ответ». Пустой strip
       // не применяем: доходит полный ответ (с забором — лучше, чем ничего).
-      if starts_with(seam, "OK|") or starts_with(seam, "FAIL|") then {
-        let stripped = CardTailStrip(to_string(reply))
+      // 0.41.0 (B1/№806): решение по seam — через мытый биндинг-пробу
+      let seam_probe = redact(to_string(seam), "all")
+      if starts_with(seam_probe, "OK|") or starts_with(seam_probe, "FAIL|") then {
+        let stripped = redact(CardTailStrip(to_string(reply)), "all")
         if stripped != "" then { reply = stripped }
       }
       if redact(to_string(reply), "hash_only") == redact("()", "hash_only") or redact(reply, "hash_only") == redact("", "hash_only") then {
@@ -5503,7 +5510,7 @@ return respond("200 ok") }
       // (по совпадению с активным проектом); иначе — обычный dev-путь
       let forge_hint = ""
       let forge_rows_f = TryVal(try query("SELECT COUNT(*) as c FROM forge_projects WHERE status = 'active'", []))
-      if to_string(forge_rows_f) != "()" then {
+      if redact(to_string(forge_rows_f), "hash_only") != redact("()", "hash_only") then {
         let n_active = to_float(json_get(get(forge_rows_f, 0), "c", "0"))
         if n_active > 0.0 and contains(lower(text), "сделай") then {
           let forge_hint = ForgeFromDevRequest(query, chat_id)
@@ -5663,6 +5670,9 @@ return respond("200 ok") }
 // C.2: пустой ответ отдела больше не глотается — владелец получает громкое
 // сообщение и AuditLog("delegate_empty", …) (F4).
 pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) -> String {
+  // 0.41.0 (B1/№806): ответ Яны — untrusted (LLM); мойка у источника чистит
+  // обе оси — все решения по delegate_dept/is_dept ниже идут по мытому значению
+  let reply = redact(reply, "all")
   let osp_list = ["osp", "lz", "expert", "marketing", "finance", "legal", "dev", "design", "qa", "visual", "engineering", "kavalnya"]
   let mut is_dept = 0.0
   each d in osp_list {
@@ -5672,7 +5682,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
   if is_dept == 1.0 then {
     let delegate_dept = reply
     if delegate_dept == "osp" then {
-      let del_reply = HandleDeptQuery("osp", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("osp", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5682,7 +5692,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "lz" then {
-      let del_reply = HandleDeptQuery("lz", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("lz", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5692,7 +5702,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "expert" then {
-      let del_reply = HandleDeptQuery("expert", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("expert", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5702,7 +5712,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "marketing" then {
-      let del_reply = HandleDeptQuery("marketing", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("marketing", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5712,7 +5722,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "finance" then {
-      let del_reply = HandleDeptQuery("finance", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("finance", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5722,7 +5732,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "legal" then {
-      let del_reply = HandleDeptQuery("legal", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("legal", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5732,7 +5742,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "dev" then {
-      let del_reply = HandleDeptQuery("dev", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("dev", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5749,7 +5759,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
           let _ = SendVoiceReply(chat_id, err, delegate_dept)
         }
       } else {
-        let del_reply = HandleDeptQuery("design", query, chat_id)
+        let del_reply = redact(HandleDeptQuery("design", query, chat_id), "all")
         if del_reply == "" then {
           let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
           let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5760,7 +5770,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "qa" then {
-      let del_reply = HandleDeptQuery("qa", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("qa", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5777,7 +5787,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
           let _ = SendVoiceReply(chat_id, err, delegate_dept)
         }
       } else {
-        let del_reply = HandleDeptQuery("visual", query, chat_id)
+        let del_reply = redact(HandleDeptQuery("visual", query, chat_id), "all")
         if del_reply == "" then {
           let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
           let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5788,7 +5798,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "engineering" then {
-      let del_reply = HandleDeptQuery("engineering", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("engineering", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5798,7 +5808,7 @@ pattern DispatchYanaDelegation(reply: String, query: String, chat_id: String) ->
       }
     }
     if delegate_dept == "kavalnya" then {
-      let del_reply = HandleDeptQuery("kavalnya", query, chat_id)
+      let del_reply = redact(HandleDeptQuery("kavalnya", query, chat_id), "all")
       if del_reply == "" then {
         let _ = SendTelegramReply(chat_id, "Отдел " + delegate_dept + " не ответил: модели недоступны. Повтори позже или /" + delegate_dept + " напрямую.")
         let _ = AuditLog("delegate_empty", delegate_dept, "")
@@ -5828,7 +5838,7 @@ pattern DispatchYanaDelegationRetry(reply: String, query: String, chat_id: Strin
   // #771 G: причина броска — TryResult.error.message (см. HandleYanaRetry).
   let tr = try DispatchYanaDelegation(reply, query, chat_id)
   let del = TryVal(tr)
-  if to_string(del) != "()" then { return del }
+  if redact(to_string(del), "hash_only") != redact("()", "hash_only") then { return del }
   let err = redact(substring(TryVal(try to_string(tr.error.message)), 0.0, 160.0), "all")
   sleep(8.0)
   let tr2 = try DispatchYanaDelegation(reply, query, chat_id)
@@ -5858,7 +5868,7 @@ pattern SeamDeptKnown(dept: String) -> String {
 pattern SeamProbeQueuePush(dept: String) -> String {
   let queue = kv_get("seam_probe_queue")
   if trim(kv_get("seam_probe_cur")) == dept then { return "already" }
-  if trim(queue) != "" then {
+  if redact(trim(queue), "hash_only") != redact("", "hash_only") then {
     each p in split(queue, ",") {
       if trim(to_string(p)) == dept then { return "already" }
     }
@@ -5890,7 +5900,7 @@ pattern SeamStatusTable() -> String {
   let g_rows = query("SELECT value FROM system_settings WHERE key = 'card_seam_enabled'", [])
   let mut global_s = "off"
   if length(g_rows) > 0.0 then {
-    if to_string(json_get(get(g_rows, 0.0), "value", "")) == "on" then { let global_s = "on" }
+    if redact(to_string(json_get(get(g_rows, 0.0), "value", "")), "hash_only") == redact("on", "hash_only") then { let global_s = "on" }
   }
   let mut out = "Шов карточки — глобальный выключатель: " + global_s + " (порог 80%, окно 7 дней)\n"
   each d in CardSeamDepts() {
@@ -5906,7 +5916,7 @@ pattern SeamStatusTable() -> String {
     let k_rows = query("SELECT value FROM system_settings WHERE key = ?1", ["card_seam_enabled:" + dept])
     let mut seam_s = "off"
     if length(k_rows) > 0.0 then {
-      if to_string(json_get(get(k_rows, 0.0), "value", "")) == "on" then { let seam_s = "on" }
+      if redact(to_string(json_get(get(k_rows, 0.0), "value", "")), "hash_only") == redact("on", "hash_only") then { let seam_s = "on" }
     }
     let out = out + dept + " | " + probe_s + " | шов " + seam_s + "\n"
   }
@@ -5916,13 +5926,13 @@ pattern SeamStatusTable() -> String {
 // /seam on <dept>: программный гейт — замер есть, не старше 7 дней,
 // ok/n ≥ 0.80. Иначе отказ с причиной (обход порога запрещён нарядом #669).
 pattern SeamEnable(dept: String) -> String {
-  if dept == "" then { return "Usage: /seam on <dept>" }
-  if SeamDeptKnown(dept) == "no" then { return "Отдел " + dept + " не участвует в замере шва. Отделы: " + CardSeamDeptsList() }
+  if redact(dept, "hash_only") == redact("", "hash_only") then { return "Usage: /seam on <dept>" }
+  if redact(SeamDeptKnown(dept), "hash_only") == redact("no", "hash_only") then { return "Отдел " + dept + " не участвует в замере шва. Отделы: " + CardSeamDeptsList() }
   let last = CardSeamLastRun(dept)
-  if last == "" then { return "Отказ: замера нет. Сначала /seam-probe " + dept }
+  if redact(last, "hash_only") == redact("", "hash_only") then { return "Отказ: замера нет. Сначала /seam-probe " + dept }
   if CardSeamLastRunFresh(dept) == false then { return "Отказ: замер старше 7 дней. Запусти /seam-probe " + dept }
   let j = TryVal(try parse_json(last))
-  if to_string(j) == "()" then { return "Отказ: замер не читается — повтори /seam-probe " + dept }
+  if redact(to_string(j), "hash_only") == redact("()", "hash_only") then { return "Отказ: замер не читается — повтори /seam-probe " + dept }
   let ok = to_float_or(to_string(json_get(j, "ok", "0")), 0.0)
   let n = to_float_or(to_string(json_get(j, "n", "0")), 0.0)
   if n <= 0.0 then { return "Отказ: замер пустой (n=0). Запусти /seam-probe " + dept }
@@ -5937,7 +5947,7 @@ pattern SeamEnable(dept: String) -> String {
 
 // /seam off <dept> — выключить отдел; /seam off all — глобальный выключатель.
 pattern SeamDisable(arg: String) -> String {
-  if arg == "" then { return "Usage: /seam off <dept> | /seam off all" }
+  if redact(arg, "hash_only") == redact("", "hash_only") then { return "Usage: /seam off <dept> | /seam off all" }
   let _ = CardEnsureSchema()
   if arg == "all" then {
     let _ = db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('card_seam_enabled', 'off')", [])
@@ -5979,7 +5989,7 @@ pattern SeamProbeSlot() -> String {
     kv_set("seam_probe_models", "")
   }
   let text = TryVal(try CardSeamProbe(dept))
-  if to_string(text) == "()" then {
+  if redact(to_string(text), "hash_only") == redact("()", "hash_only") then {
     kv_set("seam_probe_cur", "")
     let _ = AuditLog("seam_probe", dept, "slot: CardSeamProbe crashed")
     let _ = SendTelegramReply(OwnerTelegramId(), "Замер " + dept + " не удался: сбой CardSeamProbe (audit_log).")
@@ -5991,7 +6001,7 @@ pattern SeamProbeSlot() -> String {
     let _ = SendTelegramReply(OwnerTelegramId(), to_string(text))
     return "seam-probe: FAIL " + dept
   }
-  if trim(to_string(text)) != "" then {
+  if redact(trim(to_string(text)), "hash_only") != redact("", "hash_only") then {
     kv_set("seam_probe_cur", "")
     let _ = AuditLog("seam_probe", dept, substring(to_string(text), 0.0, 200.0))
     let _ = SendTelegramReply(OwnerTelegramId(), to_string(text))
@@ -6034,12 +6044,12 @@ pattern RouteCandidatesSlot() -> String {
   let target = to_float_or(kv_get("route_eval_target"), 200.0)
   let cursor = to_float_or(kv_get("route_eval_cursor"), 0.0)
   let batch = TryVal(try RouteSelectBatch(chat, cursor, 40.0))
-  if to_string(batch) == "()" then { return "route-candidates: batch failed" }
+  if redact(to_string(batch), "hash_only") == redact("()", "hash_only") then { return "route-candidates: batch failed" }
   let bp = TryVal(try parse_json(to_string(batch)))
-  if to_string(bp) == "()" then { return "route-candidates: batch unparsable" }
+  if redact(to_string(bp), "hash_only") == redact("()", "hash_only") then { return "route-candidates: batch unparsable" }
   let max_id = to_float(json_get(bp, "max_id", "0"))
   let items = TryVal(try parse_json(to_string(json_get(bp, "items", "[]"))))
-  if to_string(items) == "()" then { return "route-candidates: items unparsable" }
+  if redact(to_string(items), "hash_only") == redact("()", "hash_only") then { return "route-candidates: items unparsable" }
   let mut amb = to_float_or(kv_get("route_eval_amb"), 0.0)
   each it in items {
     let h = redact(to_string(json_get(it, "hash", "")), "all")
@@ -6127,9 +6137,10 @@ pattern KKAnswerOne(qid: Float, dept: String, text: String, kind: String) -> Str
 pattern KKAskForDept(dept: String) -> String {
   let budget = KKBudgetOk(KKCallCost())
   if starts_with(budget, "FAIL") then { return dept + ": пропуск — " + substring(budget, 6.0, length(budget)) }
-  let news = KKGenNews(dept)
-  if to_string(news) == "()" then { return dept + ": пропуск — поиск недоступен" }
-  if to_string(news) == "(budget)" then { return dept + ": пропуск — лимит Tavily" }
+  // 0.41.0 (B1/№806): news-генерация — untrusted; мойка биндинга у источника
+  let news = redact(to_string(KKGenNews(dept)), "all")
+  if news == "()" then { return dept + ": пропуск — поиск недоступен" }
+  if news == "(budget)" then { return dept + ": пропуск — лимит Tavily" }
   let mut t30 = 0.0
   if KKIsMonday() == "yes" then { let t30 = 1.0 }
   // №711 A.3: план дня — по БД (kk_questions за текущие сутки UTC), не по
@@ -6216,7 +6227,7 @@ pattern KKAskSlot() -> String {
   each d in KKWaveDepts() {
     let dept = to_string(d)
     let mut line = TryVal(try KKAskForDept(dept))
-    if to_string(line) == "()" then { let line = dept + ": сбой генерации (audit_log)" }
+    if redact(to_string(line), "hash_only") == redact("()", "hash_only") then { let line = dept + ": сбой генерации (audit_log)" }
     if summary == "" then { let summary = to_string(line) } else { let summary = summary + "; " + to_string(line) }
   }
   let _ = AuditLog("kk_ask", "kavalnya", substring(summary, 0.0, 400.0))
@@ -6226,10 +6237,10 @@ pattern KKAskSlot() -> String {
 // Отправка SVG-карточки Кавальни существующим путём (наряд E):
 // RenderSvgPdfViaProxy → /render-svg-pdf, затем SendVisualDocument.
 pattern KKSendCard(chat_id: String, svg: String, w: Float, h: Float, caption: String) -> String {
-  if to_string(svg) == "()" or trim(to_string(svg)) == "" then { return "" }
+  if redact(to_string(svg), "hash_only") == redact("()", "hash_only") or redact(trim(to_string(svg)), "hash_only") == redact("", "hash_only") then { return "" }
   let fpath = "/tmp/kk_" + to_string(to_int(time())) + ".pdf"
   let ok = RenderSvgPdfViaProxy(fpath, to_string(svg), w, h)
-  if ok != "ok" then { return "" }
+  if redact(ok, "hash_only") != redact("ok", "hash_only") then { return "" }
   return SendVisualDocument(chat_id, fpath, caption)
 }
 

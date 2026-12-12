@@ -122,7 +122,7 @@ def test_a1_live_call_accepts_300():
         'profile capability { allow_carrier: "http_post" allow_carrier: "send_message" allow_carrier: "exec" }\n'
         'pattern Main1(_: String) -> String {\n'
         f'  let r = http_post("http://127.0.0.1:{port}/ping", "{{}}", "application/json", 300.0)\n'
-        '  return to_string(r)\n'
+        '  return redact(to_string(r), "all")\n'  # 0.41.0 B1/№806: мойка выхлопа Main
         '}\n'
         'flow Main { input: String = "" -> Main1 -> output }\n'
     )

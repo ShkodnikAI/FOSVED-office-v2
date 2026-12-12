@@ -17,7 +17,7 @@ import dept/utils
 // ── Пути (env, отчёт: mountPath настраивается в панели Render) ─────────
 pattern ForgeReposDir() -> String {
   let d = env("FORGE_REPOS_DIR")
-  if d == "" then { return "/var/forge/repos" }
+  if ct_eq(d, "") then { return "/var/forge/repos" }
   // #784 SEC-A ст.3: env-путь моется у источника (ценз 0.40.x;
   // проба: обычный путь не искажается) — все bare-пути ниже чисты
   return redact(trim(d), "all")
@@ -49,7 +49,7 @@ pattern ForgeValidPath(path: String) -> String {
 }
 
 pattern ForgeValidAuthorDept(author_dept: String) -> String {
-  if author_dept == "dev" or author_dept == "design" or author_dept == "qa" then { return "ok" }
+  if ct_eq(author_dept, "dev") or ct_eq(author_dept, "design") or ct_eq(author_dept, "qa") then { return "ok" }
   return "отказ: author_dept вне {dev, design, qa}"
 }
 
@@ -62,11 +62,15 @@ pattern ForgeRunScript(script: String) -> Dict {
   // абсолютные пути ядро отвергает SANDBOX_VIOLATION — проверено)
   let script_path = "forge-tmp/run_" + stamp + ".sh"
   let _ = write_file(script_path, script)
-  let out = TryVal(try exec("bash forge-tmp/run_" + stamp + ".sh > forge-tmp/run_" + stamp + ".out 2>&1; code=$?; head -c 20000 forge-tmp/run_" + stamp + ".out; echo \"___EXIT:$code\""))
-  if to_string(out) == "()" then {
+  // 0.41.0 (B1/№806): exec-выход — public-untrusted; мойка биндинга у
+  // источника деклассифицирует exit_code/output для всех решений вызывающих
+  // (маркеры ___EXIT/COMMIT-OK, sha-ревизии и пути «all»-мойкой не
+  // искажаются — probe B1; ПДн в выхлопе маскируется, что и требуется)
+  let out = redact(to_string(TryVal(try exec("bash forge-tmp/run_" + stamp + ".sh > forge-tmp/run_" + stamp + ".out 2>&1; code=$?; head -c 20000 forge-tmp/run_" + stamp + ".out; echo \"___EXIT:$code\""))), "all")
+  if ct_eq(out, "()") then {
     return { exit_code: -1.0, output: "exec сбой (гейт ядра/таймаут)" }
   }
-  let parts = split(to_string(out), "___EXIT:")
+  let parts = split(out, "___EXIT:")
   if length(parts) < 2.0 then {
     // маркера нет (обрезка/сбой exec) — честный сбой, не падение
     return { exit_code: -1.0, output: "exec сбой: нет маркера ___EXIT (обрезка/таймаут ядра)" }
@@ -85,7 +89,7 @@ pattern ForgeRunScript(script: String) -> Dict {
 // громкая ошибка, не молчаливое хранение в открытом виде.
 pattern SetSecret(key: String, plaintext: String) -> String {
   let resp = TryVal(try call_python("forge_secrets", "set", json_encode([key, plaintext])))
-  if to_string(resp) == "()" then { return "ОТКАЗ: secrets-плоскость недоступна" }
+  if ct_eq(to_string(resp), "()") then { return "ОТКАЗ: secrets-плоскость недоступна" }
   let parsed = TryVal(try parse_json(resp))
   let result = redact(to_string(json_get(parsed, "result", "ОТКАЗ: нет result")), "all")
   if starts_with(result, "ОТКАЗ") then { return result }
@@ -94,20 +98,20 @@ pattern SetSecret(key: String, plaintext: String) -> String {
 
 pattern GetSecret(key: String) -> String {
   let resp = TryVal(try call_python("forge_secrets", "get", json_encode([key])))
-  if to_string(resp) == "()" then { return "" }
+  if ct_eq(to_string(resp), "()") then { return "" }
   let parsed = TryVal(try parse_json(resp))
-  if to_string(parsed) == "()" then { return "" }
+  if ct_eq(to_string(parsed), "()") then { return "" }
   return to_string(json_get(parsed, "result", ""))
 }
 
 // ── B.1: ForgeCreateProject ─────────────────────────────────────────────
 pattern ForgeCreateProject(slug: String, name: String, desc: String, goal: String, project_type: String, template_id: String, customer_name: String, gate_policy: String, model_combo: String, departments: String) -> String {
   let v = ForgeValidSlug(slug)
-  if v != "ok" then { return "ОТКАЗ: " + v }
-  if gate_policy != "every_stage" and gate_policy != "key_stages" and gate_policy != "minimal" then {
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
+  if ct_eq(gate_policy, "every_stage") == false and ct_eq(gate_policy, "key_stages") == false and ct_eq(gate_policy, "minimal") == false then {
     return "ОТКАЗ: gate_policy ∈ {every_stage, key_stages, minimal}"
   }
-  if project_type != "site" and project_type != "android" and project_type != "ai_office" then {
+  if ct_eq(project_type, "site") == false and ct_eq(project_type, "android") == false and ct_eq(project_type, "ai_office") == false then {
     return "ОТКАЗ: project_type ∈ {site, android, ai_office}"
   }
   let rows = query("SELECT slug FROM forge_projects WHERE slug = ? LIMIT 1", [slug])
@@ -126,18 +130,18 @@ pattern ForgeCreateRepo(name: String, project_slug: String, desc: String, author
   let desc = redact(desc, "all")
   let author = redact(author, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
   let r = ForgeRunScript("mkdir -p \"" + ForgeReposDir() + "/forge/repos\" && git init --bare -q -b main \"" + bare + "\" && git -C \"" + bare + "\" rev-parse --verify HEAD >/dev/null 2>&1 || echo empty-ok")
   if r.exit_code != 0.0 then { return "ОТКАЗ: git init failed: " + r.output }
   // Приватное зеркало на GitHub (токен из secrets_store, scope repo)
   let mut github_url = ""
   let token = GetSecret("forge_github_token")
-  if token != "" then {
+  if ct_eq(token, "") == false then {
     let owner_repo = env("FORGE_GITHUB_OWNER")
-    if owner_repo != "" then {
+    if ct_eq(owner_repo, "") == false then {
       let resp = TryVal(try http_post("https://api.github.com/user/repos", json_encode({name: name, private: true, description: desc, auto_init: false}), "application/json"))
-      if to_string(resp) != "()" then {
+      if ct_eq(to_string(resp), "()") == false then {
         let parsed = TryVal(try parse_json(resp))
         let github_url = redact(to_string(json_get(parsed, "html_url", "")), "all")
       }
@@ -146,7 +150,7 @@ pattern ForgeCreateRepo(name: String, project_slug: String, desc: String, author
   let _ = db_execute("INSERT INTO forge_repos (name, project_slug, description, github_url, commits_count) VALUES (?, ?, ?, ?, 0)", [name, project_slug, desc, github_url])
   let _ = AuditLog("forge_repo_created", "dev", "repo=" + name + " mirror=" + github_url)
   let mirror_note = ""
-  if github_url != "" then { let mirror_note = ", зеркало: " + github_url }
+  if ct_eq(github_url, "") == false then { let mirror_note = ", зеркало: " + github_url }
   return "Репозиторий создан: " + name + " (bare, ветка main" + mirror_note + ")"
 }
 
@@ -158,9 +162,9 @@ pattern ForgeRepoFiles(name: String, refv: String) -> String {
   let name = redact(name, "all")
   let refv = redact(refv, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let vr = ForgeValidRef(refv)
-  if vr != "ok" then { return "ОТКАЗ: " + vr }
+  if ct_eq(vr, "ok") == false then { return "ОТКАЗ: " + vr }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
   let r = ForgeRunScript("git -C \"" + bare + "\" ls-tree -r --name-only \"" + refv + "\"")
   if r.exit_code != 0.0 then { return "ОТКАЗ: " + r.output }
@@ -175,11 +179,11 @@ pattern ForgeReadFile(name: String, refv: String, path: String) -> String {
   let refv = redact(refv, "all")
   let path = redact(path, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let vr = ForgeValidRef(refv)
-  if vr != "ok" then { return "ОТКАЗ: " + vr }
+  if ct_eq(vr, "ok") == false then { return "ОТКАЗ: " + vr }
   let vp = ForgeValidPath(path)
-  if vp != "ok" then { return "ОТКАЗ: " + vp }
+  if ct_eq(vp, "ok") == false then { return "ОТКАЗ: " + vp }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
   let sz = ForgeRunScript("git -C \"" + bare + "\" cat-file -s \"" + refv + ":" + path + "\"")
   if sz.exit_code != 0.0 then { return "ОТКАЗ: файл не найден: " + path }
@@ -196,7 +200,7 @@ pattern ForgeCommits(name: String, limit: String) -> String {
   let name = redact(name, "all")
   let limit = redact(limit, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let n = to_float(limit)
   if n < 1.0 or n > 100.0 then { return "ОТКАЗ: limit 1..100" }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
@@ -221,11 +225,11 @@ pattern ForgeDiff(name: String, from_ref: String, to_ref: String) -> String {
   let from_ref = redact(from_ref, "all")
   let to_ref = redact(to_ref, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let vf = ForgeValidRef(from_ref)
-  if vf != "ok" then { return "ОТКАЗ: " + vf }
+  if ct_eq(vf, "ok") == false then { return "ОТКАЗ: " + vf }
   let vt = ForgeValidRef(to_ref)
-  if vt != "ok" then { return "ОТКАЗ: " + vt }
+  if ct_eq(vt, "ok") == false then { return "ОТКАЗ: " + vt }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
   let stat = ForgeRunScript("git -C \"" + bare + "\" diff --stat \"" + from_ref + "\" \"" + to_ref + "\"")
   let patch = ForgeRunScript("git -C \"" + bare + "\" diff --unified=3 \"" + from_ref + "\" \"" + to_ref + "\"")
@@ -253,22 +257,24 @@ pattern ForgeWriteFiles(name: String, files_json: String, message: String, autho
   let message = redact(message, "all")
   let author_dept = redact(author_dept, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let va = ForgeValidAuthorDept(author_dept)
-  if va != "ok" then { return "ОТКАЗ: " + va }
+  if ct_eq(va, "ok") == false then { return "ОТКАЗ: " + va }
   let files = parse_json(files_json)
-  if to_string(files) == "()" then { return "ОТКАЗ: files_json не разбирается" }
+  if ct_eq(to_string(files), "()") then { return "ОТКАЗ: files_json не разбирается" }
 
   // 1. РУБЕЖ ПРОВЕРОК — до коммита, без права обхода (git-история вечная)
   let gate = ForgeCheckPipeline(name, files_json)
-  if starts_with(gate, "ОТКАЗ") then { return gate }
+  // 0.41.0 (B1/№806): решения по gate — через мытый биндинг-пробу
+  let gate_probe = redact(gate, "all")
+  if starts_with(gate_probe, "ОТКАЗ") then { return gate }
   // FO-036: автоправка шага (docs/lint autopilot) — mutated files возвращаются
   // конвейером с префиксом FILES:; запись продолжает уже с ними (состав шагов
   // живёт в конвейере, ForgeWriteFiles знает только контракт шва)
-  if starts_with(gate, "FILES:") then {
+  if starts_with(gate_probe, "FILES:") then {
     let files_json = substring(gate, 6.0, length(gate))
     let files = parse_json(files_json)
-    if to_string(files) == "()" then { return "ОТКАЗ: mutated files_json не разбирается" }
+    if ct_eq(to_string(files), "()") then { return "ОТКАЗ: mutated files_json не разбирается" }
   }
 
   // 2. Клон bare в scratch (уникальный против коллизии в одну секунду)
@@ -282,18 +288,18 @@ pattern ForgeWriteFiles(name: String, files_json: String, message: String, autho
   each f in files {
     let p = redact(to_string(json_get(f, "path", "")), "all")
     let vp = ForgeValidPath(p)
-    if vp != "ok" then { return "ОТКАЗ: файл " + p + ": " + vp }
+    if ct_eq(vp, "ok") == false then { return "ОТКАЗ: файл " + p + ": " + vp }
     let content = redact(to_string(json_get(f, "content", "")), "all")
     let _ = ForgeMkdirFileDirs(p, scratch)
     let wr = write_file(scratch + "/" + p, content)
-    if to_string(wr) == "()" then { return "ОТКАЗ: write_file не сработал для " + p }
+    if ct_eq(to_string(wr), "()") then { return "ОТКАЗ: write_file не сработал для " + p }
   }
 
   // 4. Коммит через -F (сообщение в msg-файле ВНЕ клона, не -m) + push
   // Решение 5 (ТЗ): identity per-commit — Fosved Dev/Design/Qa, не глобальный Agent
   let mut cap = "Dev"
-  if author_dept == "design" then { let cap = "Design" }
-  if author_dept == "qa" then { let cap = "Qa" }
+  if ct_eq(author_dept, "design") then { let cap = "Design" }
+  if ct_eq(author_dept, "qa") then { let cap = "Qa" }
   let identity_name = "Fosved " + cap
   let identity_email = author_dept + "@fosved.office"
   let msg_path = "forge-tmp/msg_" + substring(to_string(sha256(message + to_string(now()))), 0.0, 12.0) + ".txt"
@@ -317,11 +323,11 @@ pattern ForgeWriteFiles(name: String, files_json: String, message: String, autho
 // ── B.9: ForgeTag / ForgeRollback ───────────────────────────────────────
 pattern ForgeTag(name: String, tag: String, sha: String) -> String {
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let vt = ForgeValidRef(tag)
-  if vt != "ok" then { return "ОТКАЗ: " + vt }
+  if ct_eq(vt, "ok") == false then { return "ОТКАЗ: " + vt }
   let vs = ForgeValidRef(sha)
-  if vs != "ok" then { return "ОТКАЗ: " + vs }
+  if ct_eq(vs, "ok") == false then { return "ОТКАЗ: " + vs }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
   let r = ForgeRunScript("git -C \"" + bare + "\" tag \"" + tag + "\" \"" + sha + "\" && git -C \"" + bare + "\" rev-parse --short \"" + tag + "\"")
   if r.exit_code != 0.0 then { return "ОТКАЗ: " + r.output }
@@ -335,9 +341,9 @@ pattern ForgeRollback(name: String, tag: String) -> String {
   let name = redact(name, "all")
   let tag = redact(tag, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let vt = ForgeValidRef(tag)
-  if vt != "ok" then { return "ОТКАЗ: " + vt }
+  if ct_eq(vt, "ok") == false then { return "ОТКАЗ: " + vt }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
   let scratch = "forge-tmp/" + name + "-rb-" + to_string(now())
   let r = ForgeRunScript("git clone -q \"" + bare + "\" \"" + scratch + "\" && git -C \"" + scratch + "\" checkout -q -B rollback \"" + tag + "\" && git -C \"" + scratch + "\" push -q -f origin rollback:main && echo ROLLBACK-OK")
@@ -353,10 +359,10 @@ pattern ForgeMirror(name: String) -> String {
   // чисты от тэйнта (пробы: slug/ref/16-hex id и обычный текст не искажаются)
   let name = redact(name, "all")
   let v = ForgeValidSlug(name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   let rows = query("SELECT github_url FROM forge_repos WHERE name = ? LIMIT 1", [name])
   let url = redact(to_string(json_get(rows[0], "github_url", "")), "all")
-  if url == "" then { return "зеркало не настроено (github_url пуст) — локальный bare без зеркала" }
+  if ct_eq(url, "") then { return "зеркало не настроено (github_url пуст) — локальный bare без зеркала" }
   let bare = ForgeReposDir() + "/forge/repos/" + name + ".git"
   // #784 SEC-A ст.3: токен НЕ в URL/argv/скрипте — git-askpass (0700) и
   // токен-файл (0600, без перевода строки) пишет forge_secrets.write_git_askpass;
@@ -369,7 +375,7 @@ pattern ForgeMirror(name: String) -> String {
   let ap = TryVal(try call_python("forge_secrets", "write_git_askpass", redact(json_encode([askpass]), "all")))
   let ap_parsed = TryVal(try parse_json(to_string(ap)))
   let ap_result = to_string(json_get(ap_parsed, "result", ""))
-  if ap_result != "ok" then {
+  if ct_eq(ap_result, "ok") == false then {
     let _ = AuditLog("forge_mirror_fail", "dev", "repo=" + name + ": нет forge_github_token (askpass)")
     return "ОТКАЗ: нет forge_github_token — зеркалирование НЕ выполнено (попадёт в бриф)"
   }
@@ -401,26 +407,26 @@ pattern ForgeEscape(s: String) -> String {
 // Всё остальное — значения по умолчанию (§5.5 ТЗ).
 pattern ForgeShortFormStep(chat_id: String, answer: String) -> String {
   let step = kv_get("forge_form_step_" + chat_id)
-  if step == "" or step == "done" then { return "" }
+  if ct_eq(step, "") or ct_eq(step, "done") then { return "" }
   let mut next_q = ""
-  if step == "name" then {
+  if ct_eq(step, "name") then {
     kv_set("forge_form_name_" + chat_id, answer)
     kv_set("forge_form_step_" + chat_id, "goal")
     let next_q = "2/4. Что должно получиться — одной фразой?"
   }
-  if step == "goal" then {
+  if ct_eq(step, "goal") then {
     kv_set("forge_form_goal_" + chat_id, answer)
     kv_set("forge_form_step_" + chat_id, "customer")
     let next_q = "3/4. Кто заказчик?"
   }
-  if step == "customer" then {
+  if ct_eq(step, "customer") then {
     kv_set("forge_form_customer_" + chat_id, answer)
     kv_set("forge_form_step_" + chat_id, "ptype")
     let next_q = "4/4. Тип проекта: site | android | ai_office"
   }
-  if step == "ptype" then {
+  if ct_eq(step, "ptype") then {
     let ptype = trim(answer)
-    if ptype != "site" and ptype != "android" and ptype != "ai_office" then {
+    if ct_eq(ptype, "site") == false and ct_eq(ptype, "android") == false and ct_eq(ptype, "ai_office") == false then {
       return "Тип должен быть site | android | ai_office. Повторите 4/4."
     }
     let slug = to_string(sha256(to_string(now()) + kv_get("forge_form_name_" + chat_id)))
@@ -451,7 +457,7 @@ pattern _Comma(acc: String, first: Bool) -> String {
 }
 
 pattern _GateMark(flag: String) -> String {
-  if flag == "true" then { return "требует взгляда владельца" }
+  if ct_eq(flag, "true") then { return "требует взгляда владельца" }
   return "рутинный"
 }
 
@@ -476,23 +482,23 @@ pattern _ProjectPolicy(task_id: String) -> String {
 // ── A.2: валидные переходы статуса ─────────────────────────────────────
 pattern ForgeTaskTransitionAllowed(from_s: String, to_s: String) -> Bool {
   // proposed → queued (подтверждение владельца); queued → planning/in_progress
-  if from_s == "proposed" and to_s == "queued" then { return true }
-  if from_s == "queued" and to_s == "planning" then { return true }
-  if from_s == "queued" and to_s == "in_progress" then { return true }
-  if from_s == "planning" and to_s == "awaiting_plan" then { return true }
-  if from_s == "planning" and to_s == "queued" then { return true }
-  if from_s == "awaiting_plan" and to_s == "queued" then { return true }
-  if from_s == "awaiting_plan" and to_s == "archived" then { return true }
-  if from_s == "in_progress" and to_s == "awaiting_owner" then { return true }
-  if from_s == "in_progress" and to_s == "done" then { return true }
-  if from_s == "in_progress" and to_s == "failed" then { return true }
-  if from_s == "in_progress" and to_s == "queued" then { return true }
-  if from_s == "awaiting_owner" and to_s == "queued" then { return true }
-  if from_s == "awaiting_owner" and to_s == "in_progress" then { return true }
-  if from_s == "awaiting_owner" and to_s == "done" then { return true }
-  if from_s == "awaiting_owner" and to_s == "archived" then { return true }
-  if from_s == "failed" and to_s == "queued" then { return true }
-  if to_s == "archived" then { return true }
+  if ct_eq(from_s, "proposed") and ct_eq(to_s, "queued") then { return true }
+  if ct_eq(from_s, "queued") and ct_eq(to_s, "planning") then { return true }
+  if ct_eq(from_s, "queued") and ct_eq(to_s, "in_progress") then { return true }
+  if ct_eq(from_s, "planning") and ct_eq(to_s, "awaiting_plan") then { return true }
+  if ct_eq(from_s, "planning") and ct_eq(to_s, "queued") then { return true }
+  if ct_eq(from_s, "awaiting_plan") and ct_eq(to_s, "queued") then { return true }
+  if ct_eq(from_s, "awaiting_plan") and ct_eq(to_s, "archived") then { return true }
+  if ct_eq(from_s, "in_progress") and ct_eq(to_s, "awaiting_owner") then { return true }
+  if ct_eq(from_s, "in_progress") and ct_eq(to_s, "done") then { return true }
+  if ct_eq(from_s, "in_progress") and ct_eq(to_s, "failed") then { return true }
+  if ct_eq(from_s, "in_progress") and ct_eq(to_s, "queued") then { return true }
+  if ct_eq(from_s, "awaiting_owner") and ct_eq(to_s, "queued") then { return true }
+  if ct_eq(from_s, "awaiting_owner") and ct_eq(to_s, "in_progress") then { return true }
+  if ct_eq(from_s, "awaiting_owner") and ct_eq(to_s, "done") then { return true }
+  if ct_eq(from_s, "awaiting_owner") and ct_eq(to_s, "archived") then { return true }
+  if ct_eq(from_s, "failed") and ct_eq(to_s, "queued") then { return true }
+  if ct_eq(to_s, "archived") then { return true }
   return false
 }
 
@@ -504,7 +510,7 @@ pattern ForgeTaskGetStatus(task_id: String) -> String {
 
 pattern ForgeTaskSetStatus(task_id: String, to_s: String) -> String {
   let from_s = ForgeTaskGetStatus(task_id)
-  if from_s == "" then { return "ОТКАЗ: задача " + task_id + " не найдена" }
+  if ct_eq(from_s, "") then { return "ОТКАЗ: задача " + task_id + " не найдена" }
   if ForgeTaskTransitionAllowed(from_s, to_s) == false then {
     return "ОТКАЗ: недопустимый переход " + from_s + " → " + to_s
   }
@@ -518,16 +524,16 @@ pattern ForgeTaskSetStatus(task_id: String, to_s: String) -> String {
 // (не попадает в очередь до подтверждения владельца, A.5).
 pattern ForgeTaskCreate(project_slug: String, title: String, description: String, priority: String, created_by: String, source: String) -> String {
   let v = ForgeValidSlug(project_slug)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   if length(trim(title)) < 3.0 then { return "ОТКАЗ: заголовок слишком короткий" }
-  if priority != "low" and priority != "normal" and priority != "high" and priority != "critical" then {
+  if ct_eq(priority, "low") == false and ct_eq(priority, "normal") == false and ct_eq(priority, "high") == false and ct_eq(priority, "critical") == false then {
     return "ОТКАЗ: priority ∈ {low, normal, high, critical}"
   }
   let proj = query("SELECT slug FROM forge_projects WHERE slug = ? LIMIT 1", [project_slug])
   if length(proj) < 1.0 then { return "ОТКАЗ: проект " + project_slug + " не найден" }
   let status = "queued"
-  if source == "agent" then { let status = "proposed" }
-  if source != "agent" and source != "owner" then { return "ОТКАЗ: source ∈ {owner, agent}" }
+  if ct_eq(source, "agent") then { let status = "proposed" }
+  if ct_eq(source, "agent") == false and ct_eq(source, "owner") == false then { return "ОТКАЗ: source ∈ {owner, agent}" }
   let _ = db_execute("INSERT INTO forge_tasks (project_slug, title, description, status, priority, created_by) VALUES (?, ?, ?, ?, ?, ?)", [project_slug, trim(title), description, status, priority, created_by])
   let id_rows = query("SELECT id FROM forge_tasks WHERE project_slug = ? AND title = ? ORDER BY id DESC LIMIT 1", [project_slug, trim(title)])
   let new_id = redact(to_string(json_get(get(id_rows, 0), "id", "0")), "all")
@@ -547,7 +553,7 @@ pattern ForgeStaleClaims() -> String {
     let _ = AuditLog("forge_task_stale_release", "forge", "task=" + tid + " (30 мин без обновления)")
     let freed = freed + " " + tid
   }
-  if freed == "" then { return "ok: нет брошенных" }
+  if ct_eq(freed, "") then { return "ok: нет брошенных" }
   return "освобождены:" + freed
 }
 
@@ -557,13 +563,13 @@ pattern ForgeTaskClaim(task_id: String, dept: String) -> String {
   if length(rows) < 1.0 then { return "ОТКАЗ: задача " + task_id + " не найдена" }
   let t = get(rows, 0)
   let st = redact(to_string(json_get(t, "status", "")), "all")
-  if st != "queued" then { return "ОТКАЗ: задача не queued (" + st + ")" }
+  if ct_eq(st, "queued") == false then { return "ОТКАЗ: задача не queued (" + st + ")" }
   let slug = redact(to_string(json_get(t, "project_slug", "")), "all")
   // blocked_by: задача блокируется только зависимостью, не ожиданием владельца
   let blocker = redact(to_string(json_get(t, "blocked_by", "")), "all")
-  if blocker != "" then {
+  if ct_eq(blocker, "") == false then {
     let bstat = ForgeTaskGetStatus(blocker)
-    if bstat != "done" then { return "ОТКАЗ: задача заблокирована зависимостью task=" + blocker + " (статус " + bstat + ")" }
+    if ct_eq(bstat, "done") == false then { return "ОТКАЗ: задача заблокирована зависимостью task=" + blocker + " (статус " + bstat + ")" }
   }
   // Потолок §7: не более 2 in_progress, только в разных репозиториях
   let active = query("SELECT project_slug, id FROM forge_tasks WHERE status = 'in_progress'", [])
@@ -586,9 +592,9 @@ pattern ForgeTaskClaim(task_id: String, dept: String) -> String {
 
 // ── B.1: черновик задания из формы проекта и шаблона типа ───────────────
 pattern ForgeBriefDraftTemplate(project_type: String) -> String {
-  if project_type == "site" then { return "Тип: сайт. Стек: по форме проекта (frontend-фреймворк, хостинг). Ограничения: адаптивность, доступность базовая, деплой без ручных шагов." }
-  if project_type == "android" then { return "Тип: Android. Стек: WebView/Capacitor-обёртка веб-версии. Ограничения: минимальные нативные права, оффлайн-поведение экранов входа." }
-  if project_type == "ai_office" then { return "Тип: AI-контур офиса. Стек: Metalogos mlog + llm_proxy. Ограничения: без обхода гейтов, секреты только через secrets_store." }
+  if ct_eq(project_type, "site") then { return "Тип: сайт. Стек: по форме проекта (frontend-фреймворк, хостинг). Ограничения: адаптивность, доступность базовая, деплой без ручных шагов." }
+  if ct_eq(project_type, "android") then { return "Тип: Android. Стек: WebView/Capacitor-обёртка веб-версии. Ограничения: минимальные нативные права, оффлайн-поведение экранов входа." }
+  if ct_eq(project_type, "ai_office") then { return "Тип: AI-контур офиса. Стек: Metalogos mlog + llm_proxy. Ограничения: без обхода гейтов, секреты только через secrets_store." }
   return "Тип: не определён — уточнить у владельца."
 }
 
@@ -613,11 +619,11 @@ pattern ForgeBriefDraft(task_id: String) -> String {
 // полноценные гейты с кнопками — FO-038.
 pattern ForgeGate1Submit(task_id: String, stages_plan_json: String) -> String {
   let st = ForgeTaskGetStatus(task_id)
-  if st != "queued" and st != "planning" then { return "ОТКАЗ: гейт №1 доступен из queued/planning (сейчас " + st + ")" }
+  if ct_eq(st, "queued") == false and ct_eq(st, "planning") == false then { return "ОТКАЗ: гейт №1 доступен из queued/planning (сейчас " + st + ")" }
   let brief = ForgeBriefDraft(task_id)
   if starts_with(brief, "ОТКАЗ") then { return brief }
   let plan = parse_json(stages_plan_json)
-  if to_string(plan) == "()" then { return "ОТКАЗ: stages_plan_json не разбирается" }
+  if ct_eq(to_string(plan), "()") then { return "ОТКАЗ: stages_plan_json не разбирается" }
   let _ = db_execute("UPDATE forge_tasks SET status = 'awaiting_plan', updated_at = datetime('now') WHERE id = ?", [task_id])
   let _ = AuditLog("forge_gate1_submit", "forge", "task=" + task_id + " stages=" + to_string(length(plan)))
   let mut msg = brief + "\n\n== ПЛАН ЭТАПОВ (гейт №1, решение владельца) ==\n"
@@ -634,9 +640,9 @@ pattern ForgeGate1Submit(task_id: String, stages_plan_json: String) -> String {
 // ── B.3: утверждение → forge_briefs approved=1; этапы создаются ─────────
 pattern ForgeGate1Approve(task_id: String, brief_text: String, stages_plan_json: String) -> String {
   let st = ForgeTaskGetStatus(task_id)
-  if st != "awaiting_plan" then { return "ОТКАЗ: задача не в awaiting_plan (" + st + ")" }
+  if ct_eq(st, "awaiting_plan") == false then { return "ОТКАЗ: задача не в awaiting_plan (" + st + ")" }
   let plan = parse_json(stages_plan_json)
-  if to_string(plan) == "()" then { return "ОТКАЗ: stages_plan_json не разбирается" }
+  if ct_eq(to_string(plan), "()") then { return "ОТКАЗ: stages_plan_json не разбирается" }
   let ver_rows = query("SELECT COALESCE(MAX(version),0) as v FROM forge_briefs WHERE task_id = ?", [task_id])
   let ver = to_float(json_get(get(ver_rows, 0), "v", "0")) + 1.0
   let _ = db_execute("INSERT INTO forge_briefs (task_id, version, content, approved, approved_at) VALUES (?, ?, ?, 'true', datetime('now'))", [task_id, to_string(ver), brief_text])
@@ -646,7 +652,7 @@ pattern ForgeGate1Approve(task_id: String, brief_text: String, stages_plan_json:
     let _ = db_execute("INSERT INTO forge_stages (task_id, seq, title, description, needs_owner_gate, status) VALUES (?, ?, ?, ?, ?, 'pending')", [task_id, to_string(seq), to_string(json_get(s, "title", "")), to_string(json_get(s, "description", "")), to_string(json_get(s, "needs_owner_gate", "false"))])
   }
   let r = ForgeTaskSetStatus(task_id, "queued")
-  if r != "ok" then { return r }
+  if ct_eq(r, "ok") == false then { return r }
   let _ = AuditLog("forge_gate1_approve", "owner", "task=" + task_id + " brief_v=" + to_string(ver) + " stages=" + to_string(length(plan)))
   return "Задание v" + to_string(ver) + " утверждено, этапов: " + to_string(length(plan)) + ". Задача → queued."
 }
@@ -654,7 +660,7 @@ pattern ForgeGate1Approve(task_id: String, brief_text: String, stages_plan_json:
 // ── C.8: закрытие гейта без правки находки → forge_finding_decisions ────
 pattern ForgeFindingsDecline(task_id: String, stage_id: String, step: String, findings_json: String) -> String {
   let findings = parse_json(findings_json)
-  if to_string(findings) == "()" then { return "ОТКАЗ: findings_json не разбирается" }
+  if ct_eq(to_string(findings), "()") then { return "ОТКАЗ: findings_json не разбирается" }
   let mut n = 0.0
   each f in findings {
     let _ = db_execute("INSERT INTO forge_finding_decisions (task_id, stage_id, step, finding_text, decision) VALUES (?, ?, ?, ?, 'declined')", [task_id, stage_id, step, to_string(f)])
@@ -667,7 +673,7 @@ pattern ForgeFindingsDecline(task_id: String, stage_id: String, step: String, fi
 // ── C.8: чтение истории решений (сбой не останавливает конвейер) ────────
 pattern ForgeDeclinedContext(task_id: String) -> String {
   let rows = TryVal(try query("SELECT step, finding_text FROM forge_finding_decisions WHERE task_id = ? AND decision = 'declined' ORDER BY id DESC LIMIT 20", [task_id]))
-  if to_string(rows) == "()" then {
+  if ct_eq(to_string(rows), "()") then {
     let _ = AuditLog("forge_history_warn", "forge", "история решений недоступна — конвейер продолжил (советует, не блокирует)")
     return ""
   }
@@ -688,8 +694,8 @@ pattern ForgeStageGet(stage_id: String) -> Dict {
 
 pattern ForgeStageStart(stage_id: String) -> String {
   let s = ForgeStageGet(stage_id)
-  if to_string(json_get(s, "id", "x")) == "" then { return "ОТКАЗ: этап не найден" }
-  if to_string(json_get(s, "status", "")) != "pending" and to_string(json_get(s, "status", "")) != "failed" then {
+  if ct_eq(to_string(json_get(s, "id", "x")), "") then { return "ОТКАЗ: этап не найден" }
+  if ct_eq(to_string(json_get(s, "status", "")), "pending") == false and ct_eq(to_string(json_get(s, "status", "")), "failed") == false then {
     return "ОТКАЗ: этап в статусе " + to_string(json_get(s, "status", ""))
   }
   let _ = db_execute("UPDATE forge_stages SET status = 'in_progress', started_at = datetime('now') WHERE id = ?", [stage_id])
@@ -698,7 +704,7 @@ pattern ForgeStageStart(stage_id: String) -> String {
 
 pattern ForgeStageComplete(stage_id: String, repo_name: String, commit_sha: String) -> String {
   let s = ForgeStageGet(stage_id)
-  if to_string(json_get(s, "id", "x")) == "" then { return "ОТКАЗ: этап не найден" }
+  if ct_eq(to_string(json_get(s, "id", "x")), "") then { return "ОТКАЗ: этап не найден" }
   let task_id = redact(to_string(json_get(s, "task_id", "")), "all")
   let seq = redact(to_string(json_get(s, "seq", "")), "all")
   let tag = "stage-" + seq
@@ -712,7 +718,7 @@ pattern ForgeStageComplete(stage_id: String, repo_name: String, commit_sha: Stri
 // Метка fix-правки владельца (§5.6, FO-038): stage-N-fix-<k>, предыдущая остаётся
 pattern ForgeStageFixTag(stage_id: String, repo_name: String, commit_sha: String) -> String {
   let s = ForgeStageGet(stage_id)
-  if to_string(json_get(s, "id", "x")) == "" then { return "ОТКАЗ: этап не найден" }
+  if ct_eq(to_string(json_get(s, "id", "x")), "") then { return "ОТКАЗ: этап не найден" }
   let k = to_float(json_get(s, "failed_runs", "0")) + 1.0
   let tag = redact("stage-" + to_string(json_get(s, "seq", "")) + "-fix-" + to_string(k), "all")
   let tr = ForgeTag(repo_name, tag, commit_sha)
@@ -729,7 +735,7 @@ pattern ForgeStageFixTag(stage_id: String, repo_name: String, commit_sha: String
 // Шаг «Намерение» (C.2): содержимое сверяется с утверждённым заданием —
 // механическая предпосылка (бриф утверждён) + задание подаётся в следующие шаги.
 pattern ForgeStepIntent(brief: String) -> String {
-  if trim(brief) == "" then { return "ОТКАЗ: нет утверждённого задания (гейт №1 не пройден) — намерение не зафиксировано" }
+  if ct_eq(trim(brief), "") then { return "ОТКАЗ: нет утверждённого задания (гейт №1 не пройден) — намерение не зафиксировано" }
   return "ok"
 }
 
@@ -737,7 +743,7 @@ pattern ForgeStepIntent(brief: String) -> String {
 // рубеже FO-035; автоправок нет — только отказ. НЕ дублируется.
 pattern ForgeStepSecrets(files_json: String) -> String {
   let files = parse_json(files_json)
-  if to_string(files) == "()" then { return "ОТКАЗ: files_json не разбирается" }
+  if ct_eq(to_string(files), "()") then { return "ОТКАЗ: files_json не разбирается" }
   let mut all_content = ""
   each f in files {
     let all_content = redact(all_content + "\n" + to_string(json_get(f, "content", "")), "all")
@@ -755,11 +761,11 @@ pattern ForgeStepReview(task_id: String, stage_id: String, files_json: String, b
   // key_stages — только на этапах с needs_owner_gate=true; minimal — механика
   // без смыслового ревью (владелец смотрит на точках остановки).
   let stage = ForgeStageGet(stage_id)
-  if stage_id == "" then { let stage = { id: "", needs_owner_gate: "false" } }
+  if ct_eq(stage_id, "") then { let stage = { id: "", needs_owner_gate: "false" } }
   let needs_gate = redact(to_string(json_get(stage, "needs_owner_gate", "false")), "all")
   let gate_policy = _ProjectPolicy(task_id)
-  if gate_policy == "minimal" then { return "ok" }
-  if gate_policy == "key_stages" and needs_gate != "true" then { return "ok" }
+  if ct_eq(gate_policy, "minimal") then { return "ok" }
+  if ct_eq(gate_policy, "key_stages") and ct_eq(needs_gate, "true") == false then { return "ok" }
   let declined = ForgeDeclinedContext(task_id)
   let mut files_text = ""
   let fl = parse_json(files_json)
@@ -768,7 +774,7 @@ pattern ForgeStepReview(task_id: String, stage_id: String, files_json: String, b
   }
   let prompt = "Ты — ревьюер кода. Проверь, делает ли код ровно то, что утверждено в задании. Не предлагай то, что уже отклонено владельцем.\n\n== УТВЕРЖДЁННОЕ ЗАДАНИЕ ==\n" + substring(brief, 0.0, 4000.0) + "\n\n" + declined + "\n== КОД ==\n" + files_text + "\n\nОтветь строго: 'OK' если код соответствует заданию, либо списком находок (по одной в строке, каждая конкретной правкой)."
   let review = redact(to_string(TryVal(try call_llm("Ревью кода FORGE: сверка с утверждённым заданием.", prompt))), "all")
-  if to_string(review) == "()" then {
+  if ct_eq(to_string(review), "()") then {
     // C.1 (#649): ветка сбоя ИИ паркует по-настоящему — та же строка, что в
     // ветке находок ниже; на 0.38.0 и 0.38.1 статус задачи awaiting_owner
     let _ = db_execute("UPDATE forge_tasks SET status = 'awaiting_owner', updated_at = datetime('now') WHERE id = ?", [task_id])
@@ -776,7 +782,7 @@ pattern ForgeStepReview(task_id: String, stage_id: String, files_json: String, b
     return "ОТКАЗ: ревью недоступно (сбой LLM) — находки запаркованы владельцу; задача ждёт решения"
   }
   let review_text = trim(to_string(review))
-  if review_text == "OK" or review_text == "ok" then { return "ok" }
+  if ct_eq(review_text, "OK") or ct_eq(review_text, "ok") then { return "ok" }
   // Парковка владельцу: задача уходит из активной очереди (решение 9)
   let _ = db_execute("UPDATE forge_tasks SET status = 'awaiting_owner', updated_at = datetime('now') WHERE id = ?", [task_id])
   let _ = AuditLog("forge_review_parked", "forge", "task=" + task_id + " stage=" + stage_id + " находки владельцу")
@@ -787,13 +793,13 @@ pattern ForgeStepReview(task_id: String, stage_id: String, files_json: String, b
 // заглушку молча; refuse — отказ; park_owner — парковка.
 pattern ForgeStepDocs(files_json: String, policy: String, brief: String) -> String {
   let files = parse_json(files_json)
-  if to_string(files) == "()" then { return "ОТКАЗ: files_json не разбирается" }
+  if ct_eq(to_string(files), "()") then { return "ОТКАЗ: files_json не разбирается" }
   let mut has_readme = false
   each f in files {
-    if to_string(json_get(f, "path", "")) == "README.md" then { let has_readme = true }
+    if ct_eq(to_string(json_get(f, "path", "")), "README.md") then { let has_readme = true }
   }
   if has_readme then { return "ok" }
-  if policy == "autopilot" then {
+  if ct_eq(policy, "autopilot") then {
     let stub = "# Проект\n\nЗадание: " + substring(brief, 0.0, 600.0) + "\n\nREADME сгенерирован конвейером (шаг Документация) — дополните разделы установки и использования.\n"
     // to_string(struct) даёт отладочный формат, не JSON — реконструкция явная
     let mut new_files = "["
@@ -805,7 +811,7 @@ pattern ForgeStepDocs(files_json: String, policy: String, brief: String) -> Stri
     let new_files = _Comma(new_files, first) + "{\"path\":\"README.md\",\"content\":\"" + escape_json(stub) + "\"}]"
     return "FILES:" + new_files
   }
-  if policy == "park_owner" then {
+  if ct_eq(policy, "park_owner") then {
     return "ОТКАЗ: документация отсутствует (README.md) — находка запаркована владельцу"
   }
   return "ОТКАЗ: документация отсутствует (README.md) — шаг «Документация» в режиме refuse"
@@ -814,7 +820,7 @@ pattern ForgeStepDocs(files_json: String, policy: String, brief: String) -> Stri
 // Шаг «Линт» (C.6): хвостовые пробелы чинятся молча в autopilot.
 pattern ForgeStepLint(files_json: String, policy: String) -> String {
   let files = parse_json(files_json)
-  if to_string(files) == "()" then { return "ОТКАЗ: files_json не разбирается" }
+  if ct_eq(to_string(files), "()") then { return "ОТКАЗ: files_json не разбирается" }
   // mark-строка вместо булева флага: if-без-else внутри each ненадёжен
   let mut mark = ""
   let mut new_files = "["
@@ -832,8 +838,8 @@ pattern ForgeStepLint(files_json: String, policy: String) -> String {
     let first = false
   }
   if contains(mark, "1") == false then { return "ok" }
-  if policy == "autopilot" then { return "FILES:" + new_files + "" }
-  if policy == "park_owner" then {
+  if ct_eq(policy, "autopilot") then { return "FILES:" + new_files + "" }
+  if ct_eq(policy, "park_owner") then {
     return "ОТКАЗ: линт нашёл хвостовые пробелы — находка запаркована владельцу (автоправка запрещена политикой)"
   }
   return "ОТКАЗ: линт нашёл нарушения — шаг «Линт» в режиме refuse"
@@ -847,12 +853,12 @@ pattern ForgeContinuityCheck(repo_name: String, stage_id: String) -> String {
   // чисты от тэйнта (пробы: slug/ref/16-hex id и обычный текст не искажаются)
   let repo_name = redact(repo_name, "all")
   let stage_id = redact(stage_id, "all")
-  if stage_id == "" then { return "ok" }
+  if ct_eq(stage_id, "") then { return "ok" }
   let s = ForgeStageGet(stage_id)
   // length() на Dict запрещён ядром — проверка через поле-сентинел
-  if to_string(json_get(s, "id", "x")) == "" then { return "ok" }
+  if ct_eq(to_string(json_get(s, "id", "x")), "") then { return "ok" }
   let stage_sha = redact(to_string(json_get(s, "commit_sha", "")), "all")
-  if stage_sha == "" then { return "ok" }
+  if ct_eq(stage_sha, "") then { return "ok" }
   let bare = ForgeReposDir() + "/forge/repos/" + repo_name + ".git"
   let head = ForgeRunScript("git -C \"" + bare + "\" rev-parse --short HEAD")
   let head_sha = trim(head.output)
@@ -869,36 +875,37 @@ pattern ForgeStepPolicy(project_slug: String, step: String) -> String {
   let rows = query("SELECT policy FROM forge_step_config WHERE project_slug = ? AND step = ? LIMIT 1", [project_slug, step])
   if length(rows) > 0.0 then { return to_string(json_get(get(rows, 0), "policy", "")) }
   // Дефолты: механика чинится молча, смысловое — владельцу
-  if step == "intent" then { return "refuse" }
-  if step == "secrets" then { return "refuse" }
-  if step == "danger" then { return "park_owner" }
-  if step == "review" then { return "park_owner" }
-  if step == "test" then { return "refuse" }
-  if step == "docs" then { return "autopilot" }
-  if step == "lint" then { return "autopilot" }
+  if ct_eq(step, "intent") then { return "refuse" }
+  if ct_eq(step, "secrets") then { return "refuse" }
+  if ct_eq(step, "danger") then { return "park_owner" }
+  if ct_eq(step, "review") then { return "park_owner" }
+  if ct_eq(step, "test") then { return "refuse" }
+  if ct_eq(step, "docs") then { return "autopilot" }
+  if ct_eq(step, "lint") then { return "autopilot" }
   return "refuse"
 }
 
 pattern ForgeCheckPipeline(name: String, files_json: String) -> String {
   let files = parse_json(files_json)
-  if to_string(files) == "()" then { return "ОТКАЗ: files_json не разбирается" }
+  if ct_eq(to_string(files), "()") then { return "ОТКАЗ: files_json не разбирается" }
 
   // Контекст задачи: проект репозитория → активная задача (in_progress / awaiting_owner)
   let proj_rows = query("SELECT project_slug FROM forge_repos WHERE name = ? LIMIT 1", [name])
-  if length(proj_rows) < 1.0 then { return "ОТКАЗ: репозиторий " + name + " не найден" }
+  if redact(to_string(proj_rows), "hash_only") == redact("()", "hash_only") or length(proj_rows) < 1.0 then { return "ОТКАЗ: репозиторий " + name + " не найден" }
   let project_slug = redact(to_string(json_get(get(proj_rows, 0), "project_slug", "")), "all")
   // Сбой схемы FO-036 (старая БД/тест-харнесс FO-035) → минимальный рубеж,
   // не падаем: конвейер деградирует до шага «Секреты» с предупреждением
   let task_rows = TryVal(try query("SELECT id, status FROM forge_tasks WHERE project_slug = ? AND status IN ('in_progress','awaiting_owner') ORDER BY id DESC LIMIT 1", [project_slug]))
-  if to_string(task_rows) == "()" then {
+  if ct_eq(to_string(task_rows), "()") then {
     let _ = AuditLog("forge_pipeline_warn", "forge", "repo=" + name + ": таблицы FO-036 недоступны — рубеж деградировал до «Секреты»")
     let task_rows = []
   }
 
   // Вне задачи — минимальный рубеж FO-035 (секреты), сохраняем поведение
-  if length(task_rows) < 1.0 then {
+  if redact(to_string(task_rows), "hash_only") == redact("()", "hash_only") or length(task_rows) < 1.0 then {
     let secret_gate = ForgeStepSecrets(files_json)
-    if starts_with(secret_gate, "ОТКАЗ") then {
+    let secret_gate_probe = redact(secret_gate, "all")
+    if starts_with(secret_gate_probe, "ОТКАЗ") then {
       let _ = AuditLog("forge_pipeline_reject", "dev", "repo=" + name + " step=Секреты")
       return "ОТКАЗ рубежа ForgeCheckPipeline (шаг «Секреты»): " + substring(secret_gate, 6.0, length(secret_gate))
     }
@@ -908,11 +915,11 @@ pattern ForgeCheckPipeline(name: String, files_json: String) -> String {
   let task_id = redact(to_string(json_get(get(task_rows, 0), "id", "")), "all")
   let stage_rows = query("SELECT id FROM forge_stages WHERE task_id = ? AND status = 'in_progress' ORDER BY seq DESC LIMIT 1", [task_id])
   let stage_id = ""
-  if to_string(stage_rows) != "()" and length(stage_rows) > 0.0 then { let stage_id = to_string(json_get(get(stage_rows, 0), "id", "")) }
+  if ct_eq(to_string(stage_rows), "()") == false and length(stage_rows) > 0.0 then { let stage_id = to_string(json_get(get(stage_rows, 0), "id", "")) }
   // Утверждённое задание — критерий приёмки каждого шага (намерение §5.8)
   let brief_rows = query("SELECT content FROM forge_briefs WHERE task_id = ? AND approved = 'true' ORDER BY version DESC LIMIT 1", [task_id])
   let brief = ""
-  if to_string(brief_rows) != "()" and length(brief_rows) > 0.0 then { let brief = to_string(json_get(get(brief_rows, 0), "content", "")) }
+  if ct_eq(to_string(brief_rows), "()") == false and length(brief_rows) > 0.0 then { let brief = to_string(json_get(get(brief_rows, 0), "content", "")) }
 
   // Состав: порядок фиксирован (§5.8), шаги с policy=skip исключаются конфигом
   let mut steps = ["intent", "secrets", "danger", "review", "test", "docs", "lint"]
@@ -921,15 +928,15 @@ pattern ForgeCheckPipeline(name: String, files_json: String) -> String {
   let mut current_files = files_json
   each step in steps {
     let policy = ForgeStepPolicy(project_slug, to_string(step))
-    if policy != "skip" then {
+    if ct_eq(policy, "skip") == false then {
       let result = "ok"
-      if to_string(step) == "intent" then { let result = ForgeStepIntent(brief) }
-      if to_string(step) == "secrets" then { let result = ForgeStepSecrets(current_files) }
-      if to_string(step) == "danger" then { let result = ForgeStepDanger(task_id, current_files) }
-      if to_string(step) == "review" then { let result = ForgeStepReview(task_id, stage_id, current_files, brief) }
-      if to_string(step) == "test" then { let result = ForgeStepTest(task_id, stage_id, current_files, brief) }
-      if to_string(step) == "docs" then { let result = ForgeStepDocs(current_files, policy, brief) }
-      if to_string(step) == "lint" then { let result = ForgeStepLint(current_files, policy) }
+      if ct_eq(to_string(step), "intent") then { let result = ForgeStepIntent(brief) }
+      if ct_eq(to_string(step), "secrets") then { let result = ForgeStepSecrets(current_files) }
+      if ct_eq(to_string(step), "danger") then { let result = ForgeStepDanger(task_id, current_files) }
+      if ct_eq(to_string(step), "review") then { let result = ForgeStepReview(task_id, stage_id, current_files, brief) }
+      if ct_eq(to_string(step), "test") then { let result = ForgeStepTest(task_id, stage_id, current_files, brief) }
+      if ct_eq(to_string(step), "docs") then { let result = ForgeStepDocs(current_files, policy, brief) }
+      if ct_eq(to_string(step), "lint") then { let result = ForgeStepLint(current_files, policy) }
       if starts_with(result, "GATE:") then {
         // совпадение опасного паттерна → гейт владельцу (B.2), не молчаливая блокировка
         let _ = AuditLog("forge_pipeline_gate", "dev", "repo=" + name + " step=" + to_string(step) + " task=" + task_id)
@@ -974,7 +981,7 @@ pattern ForgeCheckPipeline(name: String, files_json: String) -> String {
 
 pattern _EnvDefault(key: String, defv: String) -> String {
   let v = env(key)
-  if v == "" then { return defv }
+  if ct_eq(v, "") then { return defv }
   return redact(v, "all")  // #784 SEC-A ст.3: env-шов моется у источника
 }
 
@@ -1010,15 +1017,15 @@ pattern _CollapseSpaces(s: String) -> String {
 
 pattern _CommandAllowed(command: String) -> String {
   let collapsed = _CollapseSpaces(command)
-  if collapsed == "npm test" then { return "ok" }
-  if collapsed == "npm run build" then { return "ok" }
-  if collapsed == "python -m pytest" then { return "ok" }
-  if collapsed == "python main.py" then { return "ok" }
-  if collapsed == "python3 -m pytest" then { return "ok" }
-  if collapsed == "python3 main.py" then { return "ok" }
-  if collapsed == "python3 -m http.server" then { return "ok" }
-  if collapsed == "node index.js" then { return "ok" }
-  if collapsed == "python -m http.server" then { return "ok" }
+  if ct_eq(collapsed, "npm test") then { return "ok" }
+  if ct_eq(collapsed, "npm run build") then { return "ok" }
+  if ct_eq(collapsed, "python -m pytest") then { return "ok" }
+  if ct_eq(collapsed, "python main.py") then { return "ok" }
+  if ct_eq(collapsed, "python3 -m pytest") then { return "ok" }
+  if ct_eq(collapsed, "python3 main.py") then { return "ok" }
+  if ct_eq(collapsed, "python3 -m http.server") then { return "ok" }
+  if ct_eq(collapsed, "node index.js") then { return "ok" }
+  if ct_eq(collapsed, "python -m http.server") then { return "ok" }
   // per-project расширения (run_spec/FO-040)
   let rows = query("SELECT command FROM forge_whitelist WHERE command = ? LIMIT 1", [collapsed])
   if length(rows) > 0.0 then { return "ok" }
@@ -1050,16 +1057,19 @@ pattern _MaskSecrets(project_slug: String, output: String) -> String {
   let rows = query("SELECT env_key, secret_ref FROM forge_project_secrets WHERE project_slug = ?", [project_slug])
   each r in rows {
     let secret_ref = redact(to_string(json_get(r, "secret_ref", "")), "all")
-    if secret_ref != "" then {
+    if ct_eq(secret_ref, "") == false then {
       let val = GetSecret(secret_ref)
-      if val != "" and length(val) >= 8.0 then { let masked = replace(masked, val, "***") }
+      // 0.41.0 (B1/№806): решение о маскировании — по мытой пробе; сам val
+      // уходит в replace() немытым (токен-секрет redact('all') исказил бы)
+      let val_probe = redact(to_string(val), "all")
+      if ct_eq(val_probe, "") == false and length(val_probe) >= 8.0 then { let masked = replace(masked, val, "***") }
     }
   }
   // офисные env-секреты (значения ≥8 символов); №715 KEYS-2: GROK/NVIDIA/
   // YANDEX_MARKET удалены из окружения решением владельца 12.11
   each key in ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "API_SECRET", "CRON_SECRET", "GITHUB_TOKEN_METALOGOS", "DEEPSEEK_API_KEY", "GROQ_API_KEY", "ZAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CEREBRAS_API_KEY", "TAVILY_API_KEY"] {
     let v = env(to_string(key))
-    if v != "" and length(v) >= 8.0 then { let masked = replace(masked, v, "***") }
+    if ct_eq(v, "") == false and length(v) >= 8.0 then { let masked = replace(masked, v, "***") }
   }
   return masked
 }
@@ -1103,13 +1113,13 @@ pattern _RunInScratch(project_slug: String, repo_name: String, command: String, 
   let mk = ForgeRunScript("mkdir -p forge-tmp && git clone -q \"" + bare + "\" \"" + scratch + "\" 2>/dev/null || (mkdir -p \"" + scratch + "\" && git -C \"" + scratch + "\" init -q -b main)")
   if mk.exit_code != 0.0 then { return "ОТКАЗ: клон scratch failed: " + mk.output }
   // payload (файлы этапа до коммита) — тест-шаг конвейера
-  if files_json != "" then {
+  if ct_eq(files_json, "") == false then {
     let files = parse_json(files_json)
-    if to_string(files) != "()" then {
+    if ct_eq(to_string(files), "()") == false then {
       each f in files {
         let p = redact(to_string(json_get(f, "path", "")), "all")
         let vp = ForgeValidPath(p)
-        if vp != "ok" then { return "ОТКАЗ: файл " + p + ": " + vp }
+        if ct_eq(vp, "ok") == false then { return "ОТКАЗ: файл " + p + ": " + vp }
         let _ = ForgeMkdirFileDirs(p, scratch)
         let _ = redact(write_file(scratch + "/" + p, to_string(json_get(f, "content", ""))), "all")
       }
@@ -1157,7 +1167,7 @@ pattern _RunInScratch(project_slug: String, repo_name: String, command: String, 
 
 pattern ForgeRun(project_slug: String, repo_name: String, command: String, stage_id: String, files_json: String) -> String {
   let v = ForgeValidSlug(repo_name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   // белый список ПОЛНОЙ строки
   let allowed = _CommandAllowed(command)
   if starts_with(allowed, "ОТКАЗ") then { return allowed }
@@ -1165,7 +1175,7 @@ pattern ForgeRun(project_slug: String, repo_name: String, command: String, stage
   let danger = ForgeDangerInText(command)
   if starts_with(danger, "ОТКАЗ") then {
     let task_rows = TryVal(try query("SELECT id FROM forge_tasks WHERE project_slug = ? AND status = 'in_progress' ORDER BY id DESC LIMIT 1", [project_slug]))
-    if to_string(task_rows) != "()" and length(task_rows) > 0.0 then {
+    if ct_eq(to_string(task_rows), "()") == false and length(task_rows) > 0.0 then {
       let tid = redact(to_string(json_get(get(task_rows, 0), "id", "")), "all")
       let _ = db_execute("UPDATE forge_tasks SET status = 'awaiting_owner', updated_at = datetime('now') WHERE id = ?", [tid])
       let _ = AuditLog("forge_danger_gate", "forge", "repo=" + repo_name + " cmd=" + substring(command, 0.0, 80.0) + " → владельцу")
@@ -1205,10 +1215,10 @@ pattern ForgeStepTest(task_id: String, stage_id: String, files_json: String, bri
   let repo_rows = query("SELECT name FROM forge_repos WHERE project_slug = ? LIMIT 1", [project_slug])
   if length(repo_rows) < 1.0 then { return "ОТКАЗ: у проекта нет репозитория" }
   let repo_name = redact(to_string(json_get(get(repo_rows, 0), "name", "")), "all")
-  if project_type == "android" then {
+  if ct_eq(project_type, "android") then {
     return "ОТКАЗ: показ этого типа будет доступен в FORGE-6 (FO-040) — сборка Capacitor появляется там"
   }
-  if project_type == "ai_office" then {
+  if ct_eq(project_type, "ai_office") then {
     // D.2: реплики-фикстуры + гейты; материал — история собственных сбоев
     let reps = ForgeOfficeReps(project_slug)
     if starts_with(reps, "ОТКАЗ") then { return reps }
@@ -1235,7 +1245,7 @@ pattern ForgeStepTest(task_id: String, stage_id: String, files_json: String, bri
 // нет решения → гейт владельцу (awaiting_owner + текст, до FO-038).
 pattern ForgeStepDanger(task_id: String, files_json: String) -> String {
   let files = parse_json(files_json)
-  if to_string(files) == "()" then { return "ОТКАЗ: files_json не разбирается" }
+  if ct_eq(to_string(files), "()") then { return "ОТКАЗ: files_json не разбирается" }
   let mut all_text = ""
   each f in files {
     let all_text = redact(all_text + "\n" + to_string(json_get(f, "content", "")), "all")
@@ -1247,7 +1257,7 @@ pattern ForgeStepDanger(task_id: String, files_json: String) -> String {
   let dec_rows = query("SELECT decision FROM forge_finding_decisions WHERE task_id = ? AND finding_text = ? ORDER BY id DESC LIMIT 1", [task_id, finding])
   if length(dec_rows) > 0.0 then {
     let decision = redact(to_string(json_get(get(dec_rows, 0), "decision", "")), "all")
-    if decision == "approved" then {
+    if ct_eq(decision, "approved") then {
       let _ = AuditLog("forge_danger_approved_run", "forge", "task=" + task_id + " " + finding)
       return "ok"
     }
@@ -1268,7 +1278,7 @@ pattern ForgeOfficeReps(project_slug: String) -> String {
   // 1. гейты объявлены и вызываемы (CheckAllHardRules); сбой схемы dev —
   // реплика честно пропускается с отметкой, не падение
   let gates = TryVal(try CheckAllHardRules())
-  if to_string(gates) == "()" then {
+  if ct_eq(to_string(gates), "()") then {
     let checks = "реплика: гейты — ПРОПУЩЕНА (схема dev недоступна)"
   } else {
     if gates.passed then {
@@ -1286,10 +1296,10 @@ pattern ForgeOfficeReps(project_slug: String) -> String {
 
 // ── D.1/D.3: показ по типам ────────────────────────────────────────────
 pattern ForgeShowResult(project_slug: String, repo_name: String, project_type: String) -> String {
-  if project_type == "android" then {
+  if ct_eq(project_type, "android") then {
     return "Показ этого типа будет доступен в FORGE-6 (FO-040): сборка Capacitor и .apk в Telegram."
   }
-  if project_type == "ai_office" then {
+  if ct_eq(project_type, "ai_office") then {
     let reps = ForgeOfficeReps(project_slug)
     return "ai_office: отчёт прогона — " + reps
   }
@@ -1307,16 +1317,16 @@ pattern ForgeShowResult(project_slug: String, repo_name: String, project_type: S
 
 // ── A.2: варианты по умолчанию с последствиями ────────────────────────
 pattern _GateOptionsFor(kind: String) -> String {
-  if kind == "plan" then {
+  if ct_eq(kind, "plan") then {
     return "[{\"idx\":\"0\",\"label\":\"Утвердить\",\"consequence\":\"отдел берёт этап 1 в работу\"},{\"idx\":\"1\",\"label\":\"Правка\",\"consequence\":\"вернуть на доработку задания — укажите, что изменить, ответом на это сообщение\"},{\"idx\":\"2\",\"label\":\"Отклонить\",\"consequence\":\"задача закрывается, находки раунда пишутся в историю решений\"}]"
   }
-  if kind == "stage" then {
+  if ct_eq(kind, "stage") then {
     return "[{\"idx\":\"0\",\"label\":\"Продолжить\",\"consequence\":\"следующий этап по плану\"},{\"idx\":\"1\",\"label\":\"Правка этапа\",\"consequence\":\"правка внутри этапа, метка stage-N-fix-<k>, прогон заново\"},{\"idx\":\"2\",\"label\":\"Стоп\",\"consequence\":\"задача ждёт, очередь идёт дальше\"}]"
   }
-  if kind == "remark" then {
+  if ct_eq(kind, "remark") then {
     return "[{\"idx\":\"0\",\"label\":\"Это fix\",\"consequence\":\"правка внутри этапа N, метка fix, прогон заново\"},{\"idx\":\"1\",\"label\":\"Это rescope\",\"consequence\":\"меняется замысел — возврат к гейту №1, пересогласование\"}]"
   }
-  if kind == "delivery" then {
+  if ct_eq(kind, "delivery") then {
     return "[{\"idx\":\"0\",\"label\":\"Передать заказчику\",\"consequence\":\"transfer GitHub-репозитория средствами GitHub (§10)\"},{\"idx\":\"1\",\"label\":\"Ещё рано\",\"consequence\":\"вернуть в работу с вашими комментариями\"}]"
   }
   return "[{\"idx\":\"0\",\"label\":\"Продолжить\",\"consequence\":\"по плану\"},{\"idx\":\"1\",\"label\":\"Стоп\",\"consequence\":\"ждёт решения\"}]"
@@ -1325,11 +1335,11 @@ pattern _GateOptionsFor(kind: String) -> String {
 // ── A.2/A.5: создание гейта + отправка владельцу ───────────────────────
 // options_json "" → дефолтные варианты вида гейта. Возвращает id гейта.
 pattern ForgeGateCreate(task_id: String, stage_id: String, kind: String, question: String, options_json: String) -> String {
-  if kind != "plan" and kind != "stage" and kind != "remark" and kind != "delivery" then {
+  if ct_eq(kind, "plan") == false and ct_eq(kind, "stage") == false and ct_eq(kind, "remark") == false and ct_eq(kind, "delivery") == false then {
     return "ОТКАЗ: kind ∈ {plan, stage, remark, delivery}"
   }
   let opts = options_json
-  if trim(opts) == "" then { let opts = _GateOptionsFor(kind) }
+  if ct_eq(trim(opts), "") then { let opts = _GateOptionsFor(kind) }
   let _ = db_execute("INSERT INTO forge_gates (task_id, stage_id, kind, question, options_json) VALUES (?, ?, ?, ?, ?)", [task_id, stage_id, kind, question, opts])
   let rows = query("SELECT id FROM forge_gates WHERE task_id = ? AND kind = ? ORDER BY id DESC LIMIT 1", [task_id, kind])
   return to_string(json_get(get(rows, 0), "id", "0"))
@@ -1343,9 +1353,9 @@ pattern _GateDiffStat(repo_name: String, from_ref: String, to_ref: String) -> St
   let from_ref = redact(from_ref, "all")
   let to_ref = redact(to_ref, "all")
   let vf = ForgeValidRef(from_ref)
-  if vf != "ok" then { return "" }
+  if ct_eq(vf, "ok") == false then { return "" }
   let vt = ForgeValidRef(to_ref)
-  if vt != "ok" then { return "" }
+  if ct_eq(vt, "ok") == false then { return "" }
   let stat = ForgeRunScript("git -C \"" + ForgeReposDir() + "/forge/repos/" + repo_name + ".git\" diff --stat \"" + from_ref + "\" \"" + to_ref + "\" | tail -1")
   return trim(stat.output)
 }
@@ -1360,7 +1370,7 @@ pattern ForgeGateMessage(gate_id: String) -> String {
   // этап N из M
   let stage_info = ""
   let sid = redact(to_string(json_get(g, "stage_id", "")), "all")
-  if sid != "" and sid != "0" then {
+  if ct_eq(sid, "") == false and ct_eq(sid, "0") == false then {
     let st = ForgeStageGet(sid)
     let seq = redact(to_string(json_get(st, "seq", "?")), "all")
     let st_rows = query("SELECT COUNT(*) as cnt FROM forge_stages WHERE task_id = ?", [task_id])
@@ -1370,13 +1380,13 @@ pattern ForgeGateMessage(gate_id: String) -> String {
   // короткий diff (если у этапа есть коммит)
   let repo_rows = query("SELECT name FROM forge_repos WHERE project_slug = (SELECT project_slug FROM forge_tasks WHERE id = ? LIMIT 1) LIMIT 1", [task_id])
   let diff_stat = ""
-  if sid != "" and sid != "0" and length(repo_rows) > 0.0 then {
+  if ct_eq(sid, "") == false and ct_eq(sid, "0") == false and length(repo_rows) > 0.0 then {
     let st2 = ForgeStageGet(sid)
     let sha = redact(to_string(json_get(st2, "commit_sha", "")), "all")
-    if sha != "" then {
+    if ct_eq(sha, "") == false then {
       let repo_name = redact(to_string(json_get(get(repo_rows, 0), "name", "")), "all")
       let ds = _GateDiffStat(repo_name, "stage-1", sha)
-      if ds != "" then { let diff_stat = "\nИзменения (кратко): " + ds }
+      if ct_eq(ds, "") == false then { let diff_stat = "\nИзменения (кратко): " + ds }
     }
   }
   // варианты с последствиями
@@ -1386,10 +1396,10 @@ pattern ForgeGateMessage(gate_id: String) -> String {
     let opt_text = redact(opt_text + "• " + to_string(json_get(o, "label", "")) + " → " + to_string(json_get(o, "consequence", "")) + "\n", "all")
   }
   let kind_ru = kind
-  if kind == "plan" then { let kind_ru = "задание+план" }
-  if kind == "stage" then { let kind_ru = "остановка этапа" }
-  if kind == "remark" then { let kind_ru = "уточнение: fix или rescope" }
-  if kind == "delivery" then { let kind_ru = "передача заказчику" }
+  if ct_eq(kind, "plan") then { let kind_ru = "задание+план" }
+  if ct_eq(kind, "stage") then { let kind_ru = "остановка этапа" }
+  if ct_eq(kind, "remark") then { let kind_ru = "уточнение: fix или rescope" }
+  if ct_eq(kind, "delivery") then { let kind_ru = "передача заказчику" }
   return "== ГЕЙТ #" + gate_id + " [" + kind_ru + "] ==\nПроект: " + to_string(json_get(g, "project_slug", "")) +
     "\nЗадача " + task_id + ": " + to_string(json_get(g, "title", "")) + stage_info +
     "\n\n" + to_string(json_get(g, "question", "")) + diff_stat +
@@ -1418,10 +1428,10 @@ pattern ForgeGateSend(gate_id: String) -> String {
   // reply_markup с кнопками — json_encode выше с пустым списком; собираем строкой
   let raw_body = "{\"chat_id\":" + owner_id + ",\"text\":" + escape_json(substring(msg, 0.0, 3500.0)) + ",\"reply_markup\":{\"inline_keyboard\":" + buttons + "}}"
   let resp = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(raw_body, "all"), "application/json"))
-  if to_string(resp) != "()" then {
+  if ct_eq(to_string(resp), "()") == false then {
     let parsed = parse_json(resp)
     let mid = redact(to_string(json_get(parsed, "result.message_id", "")), "all")
-    if mid != "" then {
+    if ct_eq(mid, "") == false then {
       let _ = db_execute("UPDATE forge_gates SET telegram_message_id = ? WHERE id = ?", [mid, gate_id])
     }
   }
@@ -1439,7 +1449,7 @@ pattern ForgeGateDecide(gate_id: String, option_idx: String, decided_by: String)
   if length(rows) < 1.0 then { return "ОТКАЗ: гейт не найден" }
   let g = get(rows, 0)
   let existing = redact(to_string(json_get(g, "decision", "")), "all")
-  if existing != "" then {
+  if ct_eq(existing, "") == false then {
     return "ОТКАЗ: гейт уже решён («" + existing + "») — повторное нажатие игнорируется"
   }
   let kind = redact(to_string(json_get(g, "kind", "")), "all")
@@ -1453,7 +1463,7 @@ pattern ForgeGateDecide(gate_id: String, option_idx: String, decided_by: String)
   let _ = db_execute("UPDATE forge_gates SET decision = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ?", [label, decided_by, gate_id])
   let _ = AuditLog("forge_gate_decision", decided_by, "gate=" + gate_id + " kind=" + kind + " → " + label)
   // вывод задачи из awaiting_owner + продолжение по варианту
-  if label == "Отклонить" then {
+  if ct_eq(label, "Отклонить") then {
     // A.4: находки раунда → declined
     let _ = db_execute("UPDATE forge_tasks SET status = 'archived', updated_at = datetime('now') WHERE id = ?", [task_id])
   } else {
@@ -1464,16 +1474,16 @@ pattern ForgeGateDecide(gate_id: String, option_idx: String, decided_by: String)
 
 // следствие решения для контура (продолжение с выбранного варианта)
 pattern _GateTaskEffect(kind: String, label: String, task_id: String) -> String {
-  if kind == "plan" and label == "Отклонить" then { return "Задача архивирована, находки раунда записаны declined." }
-  if kind == "plan" and label == "Правка" then { return "Ответьте на это сообщение текстом правки — вернёмся к заданию." }
-  if kind == "stage" and label == "Правка этапа" then { return "Правка внутри этапа: метка stage-N-fix-<k>, прогон заново." }
-  if kind == "stage" and label == "Стоп" then { return "Задача ждёт в awaiting_owner до вашего возвращения." }
-  if kind == "remark" and label == "Это fix" then { return "Правка внутри этапа запланирована." }
-  if kind == "remark" and label == "Это rescope" then {
+  if ct_eq(kind, "plan") and ct_eq(label, "Отклонить") then { return "Задача архивирована, находки раунда записаны declined." }
+  if ct_eq(kind, "plan") and ct_eq(label, "Правка") then { return "Ответьте на это сообщение текстом правки — вернёмся к заданию." }
+  if ct_eq(kind, "stage") and ct_eq(label, "Правка этапа") then { return "Правка внутри этапа: метка stage-N-fix-<k>, прогон заново." }
+  if ct_eq(kind, "stage") and ct_eq(label, "Стоп") then { return "Задача ждёт в awaiting_owner до вашего возвращения." }
+  if ct_eq(kind, "remark") and ct_eq(label, "Это fix") then { return "Правка внутри этапа запланирована." }
+  if ct_eq(kind, "remark") and ct_eq(label, "Это rescope") then {
     let _ = db_execute("UPDATE forge_tasks SET status = 'awaiting_plan', updated_at = datetime('now') WHERE id = ?", [task_id])
     return "Замысел меняется: возврат к гейту №1, пересогласование."
   }
-  if kind == "delivery" and label == "Передать заказчику" then {
+  if ct_eq(kind, "delivery") and ct_eq(label, "Передать заказчику") then {
     return "Transfer GitHub-репозитория средствами GitHub (§10) — по кнопке в интерфейсе проекта."
   }
   return "Задача продолжается."
@@ -1490,7 +1500,7 @@ pattern ForgeRemarkFromReply(message_id: String, text: String, attachment_ref: S
   let stage_id = redact(to_string(json_get(g, "stage_id", "")), "all")
   // commit_sha, который владелец смотрел
   let commit_sha = ""
-  if stage_id != "" and stage_id != "0" then {
+  if ct_eq(stage_id, "") == false and ct_eq(stage_id, "0") == false then {
     let st = ForgeStageGet(stage_id)
     let commit_sha = redact(to_string(json_get(st, "commit_sha", "")), "all")
   }
@@ -1500,7 +1510,7 @@ pattern ForgeRemarkFromReply(message_id: String, text: String, attachment_ref: S
   if starts_with(t, "fix:") or contains(t, "правка этапа") then { let kind = "fix" }
   if starts_with(t, "rescope:") or contains(t, "меняем замысел") then { let kind = "rescope" }
   let rid = ForgeRemarkCreate(task_id, stage_id, commit_sha, text, "", kind, attachment_ref, gate_id)
-  if kind == "" then {
+  if ct_eq(kind, "") then {
     // A.6: сомнение отдела/владельца → гейт remark с вариантами
     let gid = ForgeGateCreate(task_id, stage_id, "remark", "Замечание к задаче " + task_id + ": «" + substring(text, 0.0, 200.0) + "» — это fix или rescope?", "")
     let _ = ForgeGateSend(gid)
@@ -1527,7 +1537,7 @@ pattern ForgeRemarkContinuity(repo_name: String, remark_id: String) -> String {
   let rows = query("SELECT commit_sha FROM forge_remarks WHERE id = ? LIMIT 1", [remark_id])
   if length(rows) < 1.0 then { return "ОТКАЗ: замечание не найдено" }
   let seen_sha = redact(to_string(json_get(get(rows, 0), "commit_sha", "")), "all")
-  if seen_sha == "" then { return "ok" }
+  if ct_eq(seen_sha, "") then { return "ok" }
   let head = ForgeRunScript("git -C \"" + ForgeReposDir() + "/forge/repos/" + repo_name + ".git\" rev-parse --short HEAD")
   let head_sha = trim(head.output)
   if head_sha == seen_sha then { return "ok" }
@@ -1579,24 +1589,24 @@ pattern ForgeAttention() -> String {
 // недельный срез: доля first-try + вердикт по формату (для телеметрии/брифа)
 pattern ForgeEditStatsWeekly() -> String {
   let probe = TryVal(try query("SELECT COUNT(*) as c FROM forge_edit_stats", []))
-  if to_string(probe) == "()" then { return "" }
+  if ct_eq(to_string(probe), "()") then { return "" }
   let rows = query("SELECT outcome, COUNT(*) as c FROM forge_edit_stats WHERE created_at > datetime('now', '-7 days') GROUP BY outcome", [])
   let mut first_try = 0.0
   let mut fuzzy = 0.0
   let mut reject = 0.0
   each r in rows {
     let oc = redact(to_string(json_get(r, "outcome", "")), "all")
-    if oc == "first_try" then { let first_try = to_float(json_get(r, "c", "0")) }
-    if oc == "fuzzy" then { let fuzzy = to_float(json_get(r, "c", "0")) }
-    if oc == "reject" then { let reject = to_float(json_get(r, "c", "0")) }
+    if ct_eq(oc, "first_try") then { let first_try = to_float(json_get(r, "c", "0")) }
+    if ct_eq(oc, "fuzzy") then { let fuzzy = to_float(json_get(r, "c", "0")) }
+    if ct_eq(oc, "reject") then { let reject = to_float(json_get(r, "c", "0")) }
   }
   let ov_rows = query("SELECT outcome, COUNT(*) as c FROM forge_edit_stats s WHERE s.outcome IN ('first_try','fuzzy') AND s.created_at > datetime('now', '-7 days') AND EXISTS (SELECT 1 FROM forge_edit_stats r WHERE r.task_id = s.task_id AND r.path = s.path AND r.outcome = 'reject' AND r.created_at <= s.created_at) GROUP BY outcome", [])
   let mut ov_first = 0.0
   let mut ov_fuzzy = 0.0
   each o in ov_rows {
     let oc = redact(to_string(json_get(o, "outcome", "")), "all")
-    if oc == "first_try" then { let ov_first = to_float(json_get(o, "c", "0")) }
-    if oc == "fuzzy" then { let ov_fuzzy = to_float(json_get(o, "c", "0")) }
+    if ct_eq(oc, "first_try") then { let ov_first = to_float(json_get(o, "c", "0")) }
+    if ct_eq(oc, "fuzzy") then { let ov_fuzzy = to_float(json_get(o, "c", "0")) }
   }
   let after_reread = ov_first + ov_fuzzy
   let first_clean = first_try - ov_first
@@ -1651,16 +1661,16 @@ pattern ForgePreviewUp(project_slug: String, repo_name: String, command: String)
   if starts_with(allowed, "ОТКАЗ") then {
     // расширенный whitelist превью
     let collapsed = _CollapseSpaces(command)
-    if collapsed == "npm start" then { let allowed = "ok" }
-    if collapsed == "npm run dev" then { let allowed = "ok" }
-    if collapsed == "python3 app.py" then { let allowed = "ok" }
-    if collapsed == "python -m http.server" then { let allowed = "ok" }
+    if ct_eq(collapsed, "npm start") then { let allowed = "ok" }
+    if ct_eq(collapsed, "npm run dev") then { let allowed = "ok" }
+    if ct_eq(collapsed, "python3 app.py") then { let allowed = "ok" }
+    if ct_eq(collapsed, "python -m http.server") then { let allowed = "ok" }
     if starts_with(allowed, "ОТКАЗ") then { return allowed }
   }
   let danger = ForgeDangerInText(command)
   if starts_with(danger, "ОТКАЗ") then { return "GATE:" + danger }
   let v = ForgeValidSlug(repo_name)
-  if v != "ok" then { return "ОТКАЗ: " + v }
+  if ct_eq(v, "ok") == false then { return "ОТКАЗ: " + v }
   // A.3: лимит 2 живых одновременно
   let active = query("SELECT slug, port, started_at FROM forge_previews WHERE status = 'running'", [])
   if length(active) >= 2.0 then {
@@ -1672,7 +1682,7 @@ pattern ForgePreviewUp(project_slug: String, repo_name: String, command: String)
   }
   // выбор порта: DB-свободный + реальная TCP-проба (утечки/системные слушатели)
   let mut port = _PreviewFreePort()
-  if port == "" then { return "ОТКАЗ: нет свободного порта 8100–8110" }
+  if ct_eq(port, "") then { return "ОТКАЗ: нет свободного порта 8100–8110" }
   let mut probe = ForgeRunScript("timeout 1 bash -c '</dev/tcp/127.0.0.1/" + port + "' 2>/dev/null && echo BUSY || echo FREE")
   while contains(probe.output, "BUSY") and to_float(port) < 8110.0 {
     let port = to_string(to_float(port) + 1.0)
@@ -1704,13 +1714,13 @@ pattern ForgePreviewUp(project_slug: String, repo_name: String, command: String)
   // npm start требует "--" — не портируем, сервис сам читает PORT
   let port_arg = ""
   let collapsed_cmd = _CollapseSpaces(command)
-  if collapsed_cmd == "python3 -m http.server" or collapsed_cmd == "python -m http.server" then { let port_arg = " " + port }
-  if collapsed_cmd == "python3 app.py" or collapsed_cmd == "python app.py" then { let port_arg = " --port " + port }
+  if ct_eq(collapsed_cmd, "python3 -m http.server") or ct_eq(collapsed_cmd, "python -m http.server") then { let port_arg = " " + port }
+  if ct_eq(collapsed_cmd, "python3 app.py") or ct_eq(collapsed_cmd, "python app.py") then { let port_arg = " --port " + port }
   let spawn = "cd \"" + dest + "\" && ulimit -v " + mem_kb_p + " && nohup env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=" + home_d + " timeout 1800 bash -c '[ -f /office/" + env_file + " ] && . /office/" + env_file + "; exec " + command + port_arg + "' > \"" + log_path + "\" 2>&1 & echo SPAWN-PID:$!"
   let r = ForgeRunScript(spawn)
   let pid_parts = split(r.output, "SPAWN-PID:")
   let pid = trim(to_string(get(pid_parts, 1)))
-  if pid == "" then { return "ОТКАЗ: процесс не поднялся: " + r.output }
+  if ct_eq(pid, "") then { return "ОТКАЗ: процесс не поднялся: " + r.output }
   let _ = db_execute("INSERT INTO forge_previews (slug, project_slug, repo_name, kind, port, pid, status, last_access_at, started_at) VALUES (?, ?, ?, 'live', ?, ?, 'running', ?, ?)", [slug, project_slug, repo_name, port, pid, to_string(now()), to_string(now())])
   let _ = AuditLog("forge_preview_up", "forge", "slug=" + slug + " port=" + port + " pid=" + pid)
   return "Живое превью поднято: /preview-live/" + slug + "/ (порт " + port + ", pid " + pid + ", погаснет по 30 минутам тишины или timeout 1800)"
@@ -1754,7 +1764,7 @@ pattern ForgePreviewStatus(slug: String) -> String {
   let r = get(rows, 0)
   let status = redact(to_string(json_get(r, "status", "")), "all")
   let log_line = ""
-  if status == "running" then {
+  if ct_eq(status, "running") then {
     let lr = ForgeRunScript("tail -1 \"" + ForgeReposDir() + "/forge/previews/" + slug + ".log\" 2>/dev/null")
     let log_line = trim(lr.output)
   }
@@ -1790,9 +1800,9 @@ pattern ForgeFromDevRequest(query: String, chat_id: String) -> String {
   let mut matched_slug = ""
   each r in rows {
     let slug = redact(to_string(json_get(r, "slug", "")), "all")
-    if matched_slug == "" and contains(lower(query), substring(slug, 0.0, 6.0)) then { let matched_slug = slug }
+    if ct_eq(matched_slug, "") and contains(lower(query), substring(slug, 0.0, 6.0)) then { let matched_slug = slug }
   }
-  if matched_slug == "" then {
+  if ct_eq(matched_slug, "") then {
     // проект не создан → короткая форма: вопросы шаблона по умолчанию
     let questions = TemplateQuestions("landing")
     return "Чтобы включить FORGE-контур, создайте проект и ответьте на форму:\n\n/forge-project create <slug>\n\nВопросы формы (FO-035):\n" + questions + "\n\nПосле создания повторите: /dev-forge <ваш запрос>"
@@ -1816,16 +1826,20 @@ pattern ForgeAutoRunIfTests(project_slug: String, repo_name: String, stage_id: S
   let repo_name = redact(repo_name, "all")
   let stage_id = redact(stage_id, "all")
   let files = ForgeRunScript("git -C \"" + ForgeReposDir() + "/forge/repos/" + repo_name + ".git\" ls-tree -r --name-only HEAD 2>/dev/null")
-  let listing = files.output
+  // 0.41.0 (B1/№806): решения по exec-выходам — через мытые биндинг-пробы
+  // (в git-команды ниже уходит исходный текст — sha маскировать нельзя)
+  let listing = redact(files.output, "all")
   if (contains(listing, "test_") and contains(listing, ".py")) then {
     let r = ForgeRun(project_slug, repo_name, "python3 -m pytest", stage_id, "")
-    if starts_with(r, "EXIT:0") then { return "Автопрогон pytest: PASS\n" + substring(r, 0.0, 400.0) }
-    if starts_with(r, "EXIT:") then { return "Автопрогон pytest: FAIL\n" + substring(r, 0.0, 600.0) }
+    let r_exit = redact(r, "all")
+    if starts_with(r_exit, "EXIT:0") then { return "Автопрогон pytest: PASS\n" + substring(r, 0.0, 400.0) }
+    if starts_with(r_exit, "EXIT:") then { return "Автопрогон pytest: FAIL\n" + substring(r, 0.0, 600.0) }
     return r
   }
   if contains(listing, "package.json") then {
     let r2 = ForgeRun(project_slug, repo_name, "npm test", stage_id, "")
-    if starts_with(r2, "EXIT:") then { return "Автопрогон npm test:\n" + substring(r2, 0.0, 500.0) }
+    let r2_exit = redact(r2, "all")
+    if starts_with(r2_exit, "EXIT:") then { return "Автопрогон npm test:\n" + substring(r2, 0.0, 500.0) }
     return r2
   }
   return "Автопрогон пропущен: тестов в репозитории нет"
