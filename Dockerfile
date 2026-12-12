@@ -28,21 +28,26 @@ COPY requirements.txt /office/requirements.txt
 COPY requirements.lock /office/requirements.lock
 RUN pip3 install -r requirements.lock --break-system-packages
 
-# Metalogos v0.41.0 — прод-бинарь (линия
-# 0.25.0→0.27.0→0.27.1→0.28.0→0.29.0→0.30.0→0.33.1→0.33.2→0.34.0→0.34.1→0.38.0→0.38.1→0.38.3→0.39.0→0.40.1→0.40.2→0.41.0, ADR-0009/0012/0015/0017/0018/0189/0197/0203/0225/0226;
-# бинарь из официального релиза тега v0.41.0 (assets + SHA256SUMS), source commit d60c341e,
-# sha256 артефакта 8cb6ec98ebce6e0df788dba9900726c95a936747381dba65ef8b69461d400ca5 —
-# релиз-переход 07.12 (директива владельца «Переходим на новый релиз»;
-# SHA256SUMS verified, хеш сверен повторным скачиванием артефакта). 0.41.0 — окно ZG-линии:
-# №806/B1 — redact-маски ("all") больше НЕ деклассифицируют untrusted-решения (теперь ct_eq
-# / hash_keyed / validate); №1032 — пользовательские метки + per-sink policy-матрица;
-# №1055/№1057 — query() в destructive-SQL дисциплине; №1033 — encrypt/decrypt несут метку
-# источника; BREAKING №865 (pg_exec/ws_broadcast/http_post_stream_open) офисный код НЕ
-# использует (проверено: 0 вхождений). Ценз офиса на 0.41.0: 317 содержательных (8 → 317:
-# +307 UNTRUSTED_DECISION — окно B1/№806; +2 UNTRUSTED_EGRESS — llm_verifier в
-# FullLegalPipeline/FullQAPipeline, на 0.40.2 не видимые; PII 5 + SINK 3 = артефакты #801
-# без изменений) — ребейзлайн BASELINE_app_mlog.txt + наряд #804.
-# Гейты №953 — прежний документированный --allow-unchecked (снятие — фикc-волна #784).
+# Metalogos v0.42.0 — прод-бинарь (линия
+# 0.25.0→0.27.0→0.27.1→0.28.0→0.29.0→0.30.0→0.33.1→0.33.2→0.34.0→0.34.1→0.38.0→0.38.1→0.38.3→0.39.0→0.40.1→0.40.2→0.41.0→0.42.0, ADR-0009/0012/0015/0017/0018/0189/0197/0203/0225/0226;
+# бинарь из официального релиза тега v0.42.0 (assets + SHA256SUMS), source commit 4b1eadbd,
+# sha256 артефакта 9fba6295e7c12aae3c8c8c5dac2d3f68131c6af0e301f8c9718954d4245e9806 —
+# релиз-переход 12.12 (директива владельца «Переходи на новый релиз»;
+# SHA256SUMS verified, хеш сверен повторным скачиванием артефакта).
+# Ценз офиса на 0.42.0 ИДЕНТИЧЕН 0.41.0: 8 содержательных (UD=0 после волны 4 #804;
+# PII 5 + SINK 3 = артефакты #801 без изменений) — BASELINE_app_mlog.txt без изменений.
+# Гейты №953 — прежний документированный --allow-unchecked.
+# mlog check 0.42.0 локально: 0 parse errors (app + dept/*), serve-гейт №523 GREEN
+# (0 блокеров, [server]-фаза); mlog test app.mlog --allow-unchecked: 290/290 passed
+# (rc=0, гвард «❌» чист); v3-фикстуры n566/n559 ALL PASS (12/18 проверок).
+# Предыдущий пин 0.41.0 — плановый релиз-переход (07.12, директива владельца «Переходим
+# на новый релиз»; source commit d60c341e, sha256 8cb6ec98ebce6e0df788dba9900726c95a936747381dba65ef8b69461d400ca5):
+# окно ZG-линии — №806/B1 — redact-маски ("all") больше НЕ деклассифицируют untrusted-решения
+# (ценз 8→317, фикc-волна #804 вернула к 8); №1032 — пользовательские метки + per-sink
+# policy-матрица; №1055/№1057 — query() в destructive-SQL дисциплине; №1033 — encrypt/decrypt
+# несут метку источника; BREAKING №865 (pg_exec/ws_broadcast/http_post_stream_open) офисный
+# код НЕ использует (проверено: 0 вхождений); fix-волна #804 (PR #805): волны 1-4 —
+# UD 118→0, serve-гейт №523 GREEN, якорные тесты перевязаны к мытым формам.
 # mlog check 0.41.0 локально: 0 parse errors, 2 pre-existing warnings (security_headers, csrf);
 # mlog test app.mlog --allow-unchecked: 290/290 passed (rc=0, гвард «❌» чист).
 # Предыдущий пин 0.40.2 — патч 0.40.1-линии:
