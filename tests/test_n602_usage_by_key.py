@@ -177,3 +177,47 @@ def test_route_tags_in_call_chain():
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "proxy", "providers.py"), encoding="utf-8").read()
     for tag in ('route="override"', 'route="direct"', 'route="race"', 'route="fallback"', 'route="combo:" + combo_pre'):
         assert tag in src, tag
+
+
+# ──────────────────── #778 LLM-NIGHT-1 п.1: причина последнего отказа ────────────────────
+
+def test_n778_last_fail_kind_is_most_recent():
+    """#778 п.1: agg_window несёт last_fail_kind — класс ПОСЛЕДНЕГО отказа
+    окна по ключу (не первый, не любой): несколько отказов разного класса —
+    в колонке оказывается позднейший."""
+    _clean()
+    m = usage_by_key.mask_key(_SECRET)
+    usage_by_key.record_call("mockprov", "MOCK_API_KEY", m, "lz", "combo", True, None, 100)
+    usage_by_key.record_call("mockprov", "MOCK_API_KEY", m, "lz", "combo", False, "rateLimit", 100)
+    usage_by_key.record_call("mockprov", "MOCK_API_KEY", m, "lz", "combo", False, "timeout", 100)
+    # позднейший отказ — forbidden, он и должен быть в колонке
+    usage_by_key.record_call("mockprov", "MOCK_API_KEY", m, "lz", "combo", False, "forbidden", 100)
+    agg = usage_by_key.agg_window(1)
+    row = agg["rows"][0]
+    assert row["last_fail_kind"] == "forbidden", row
+    # соседний ключ без отказов — честный None, не выдуманный класс
+    m2 = usage_by_key.mask_key("sk-live-" + uuid.uuid4().hex[:12])
+    usage_by_key.record_call("mockprov2", "MOCK2_API_KEY", m2, "osp", "direct", True, None, 50)
+    row2 = [r for r in usage_by_key.agg_window(1)["rows"] if r["provider"] == "mockprov2"][0]
+    assert row2["last_fail_kind"] is None, row2
+
+
+def test_n778_night_block_shows_last_fail_reason():
+    """#778 п.1: ночная лента — причина прямо в строке ключа
+    («[посл. отказ: forbidden]»), владелец видит «почему» без похода в
+    ленту; секрет не появляется ни в ленте, ни в причине."""
+    _clean()
+    m = usage_by_key.mask_key(_SECRET)
+    usage_by_key.record_call("zai", "ZAI_API_KEY", m, "lz", "combo", True, None, 900)
+    usage_by_key.record_call("zai", "ZAI_API_KEY", m, "lz", "combo", False, "rateLimit", 400)
+    usage_by_key.record_call("zai", "ZAI_API_KEY", m, "lz", "combo", False, "forbidden", 300)
+    block = usage_by_key.night_block()
+    assert "[посл. отказ: forbidden]" in block, block
+    assert "[посл. отказ: rateLimit]" not in block, "причина — только последнего отказа"
+    assert _SECRET not in block
+    # чистый ключ — строка без причины, без «None»-хвоста
+    usage_by_key.record_call("cerebras", "CSK_KEY", m, "osp", "direct", True, None, 60)
+    block2 = usage_by_key.night_block()
+    line_ok = [l for l in block2.splitlines() if "cerebras/osp" in l][0]
+    assert "посл. отказ" not in line_ok, line_ok
+    assert "None" not in line_ok, line_ok

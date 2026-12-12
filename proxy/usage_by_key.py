@@ -87,11 +87,34 @@ def feed(limit=50):
         return []
 
 
+def _last_fail_map(days=1):
+    """#778 п.1: причина ПОСЛЕДНЕГО отказа по группе ключа (key_mask,
+    provider, dept) за окно — err_kind строки с MAX(id) среди отказов.
+    Тот же класс классификатора, что пишет врезка #602 в providers
+    (forbidden / timeout / conn / rateLimit / empty / truncated / …);
+    отказ без класса — None, не выдумываем."""
+    try:
+        ensure_schema()
+        rows = _query(
+            "SELECT u.key_mask AS key_mask, u.provider AS provider, u.dept AS dept, u.err_kind AS err_kind "
+            "FROM usage_key_calls u JOIN ("
+            "  SELECT key_mask, provider, dept, MAX(id) AS max_id FROM usage_key_calls "
+            "  WHERE ok = 0 AND created_at >= datetime('now', ?) "
+            "  GROUP BY key_mask, provider, dept) m ON m.max_id = u.id",
+            (f"-{int(days)} days",), fetch=True)
+        return {(r["key_mask"], r["provider"], r["dept"]): r["err_kind"] for r in rows}
+    except Exception as e:  # noqa: BLE001 — отчёт не роняет учёт
+        _log_error(f"usage_by_key last-fail map failed: {e}", dept="admin", kind="db_read")
+        return {}
+
+
 def agg_window(days=1):
     """Агрегаты per-key за окно (сутки=1, неделя=7). Сходимость с лентой —
     сумма total по ключам = число записей ленты за окно (проверяется тестом).
     Возвращает {total, failed, fail_rate, rows:[{key_mask, provider, dept,
-    calls, fails, fail_rate, avg_ms}]}."""
+    calls, fails, fail_rate, avg_ms, last_fail_kind} — #778 п.1: причина
+    ПОСЛЕДНЕГО отказа окна по ключу (None — отказов не было / класс не
+    записан; та же номенклатура классов, что в ленте)."""
     try:
         ensure_schema()
         rows = _query(
@@ -101,6 +124,7 @@ def agg_window(days=1):
             "FROM usage_key_calls WHERE created_at >= datetime('now', ?) "
             "GROUP BY key_mask, provider, dept ORDER BY calls DESC",
             (f"-{int(days)} days",), fetch=True)
+        last_fail = _last_fail_map(days)
         total = 0
         failed = 0
         out = []
@@ -114,6 +138,7 @@ def agg_window(days=1):
                 "calls": calls, "fails": fails,
                 "fail_rate": round(fails / calls, 3) if calls else None,
                 "avg_ms": int(r["avg_ms"] or 0),
+                "last_fail_kind": last_fail.get((r["key_mask"], r["provider"], r["dept"])) or None,
             })
         return {"window_days": int(days), "total": total, "failed": failed,
                 "fail_rate": round(failed / total, 3) if total else None, "rows": out}
@@ -181,9 +206,14 @@ def night_block():
         if day["total"] == 0:
             lines = ["🔑 Учёт по ключам (сутки): вызовов нет — лента пуста"]
         for r in day["rows"][:8]:
+            # #778 п.1: причина последнего отказа — прямо в строку ключа
+            # (владелец видит «почему» без похода в ленту); None — без отказов.
+            fail_note = ""
+            if r.get("fails") and r.get("last_fail_kind"):
+                fail_note = " [посл. отказ: " + str(r["last_fail_kind"]) + "]"
             lines.append("· " + str(r["key_mask"]) + " " + str(r["provider"]) + "/" + str(r["dept"])
                          + ": " + str(r["calls"]) + " выз., отказов " + str(r["fails"])
-                         + " (ср. " + str(r["avg_ms"]) + " мс)")
+                         + " (ср. " + str(r["avg_ms"]) + " мс)" + fail_note)
         lines.append("🔑 Неделя: вызовов " + str(week["total"]) + ", отказов " + str(week["failed"]))
         for nk in d["new_keys"][:5]:
             lines.append("· новый ключ: " + str(nk["key_mask"]) + " (" + str(nk["provider"]) + "/" + str(nk["dept"]) + ")")

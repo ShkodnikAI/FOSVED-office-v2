@@ -2069,6 +2069,13 @@ def _ua_night_cycle_impl_inner():
             raise RuntimeError("night cycle already running (holder: %s)" % _NightCycleGate.owner())
         try:
             _t0 = time.monotonic()
+            # #778 п.5: идентичность прогона — каждый отчёт ночи несёт свой
+            # run_id и метки времени UTC (аудит 25.11: статистика Reviewer/KG
+            # повторялась дословно две ночи подряд — отличить живой прогон от
+            # кэша по содержимому было невозможно; теперь идентичность видна
+            # в самом отчёте и в аудите ua_night_cycle).
+            _run_id = uuid.uuid4().hex[:8]
+            _run_started = datetime.now(timezone.utc).isoformat(timespec="seconds")
             log.info("UA Night Cycle: Phase 1/6 — Scanner (+ Analyzer; #712: дочерний процесс)")
             # #712 MEM-1 (аудит 22.11): OOM 21–22.11 02:00:20–24 — пик
             # Scanner'а в llm_proxy поверх накопленной за сутки базы
@@ -2099,8 +2106,20 @@ def _ua_night_cycle_impl_inner():
                 analysis, source='admin_ua_night_cycle')
             _ua_tx_log("night_grapher", rows=nodes_saved,
                        held_ms=int((time.monotonic() - _t2) * 1000), edges=edges_saved)
+            # #778 п.5 (проверка инкремента KG): в строку KG-итога — число
+            # активных узлов (valid_to IS NULL). Рост «+918 new + активных
+            # +918» = пересоздание/накопление; стабильные активные при
+            # «+new» = чурн версий (close+insert). Дёшево — один COUNT,
+            # рядом с завершением записи Grapher.
+            try:
+                _kg_active = int(_query(
+                    "SELECT COUNT(*) AS c FROM knowledge_graph WHERE valid_to IS NULL",
+                    fetch=True)[0]["c"] or 0)
+            except Exception as _kg_err:  # noqa: BLE001 — телеметрия не роняет цикл
+                log.warning(f"kg active count failed: {_kg_err}")
+                _kg_active = -1
             log.info(f"UA Night Cycle: KG temporal +{kg_res['inserted']} new, ~{kg_res['updated']} updated, "
-                     f"={kg_res['noop']} unchanged, -{kg_res['closed_missing']} closed")
+                     f"={kg_res['noop']} unchanged, -{kg_res['closed_missing']} closed, active={_kg_active}")
 
             _t3 = time.monotonic()
             log.info("UA Night Cycle: Phase 4/6 — Reviewer")
@@ -2159,7 +2178,10 @@ def _ua_night_cycle_impl_inner():
             _ua_tx_log("night_documenter", rows=len(structure_lines) + len(api_lines),
                        held_ms=int((time.monotonic() - _t4) * 1000))
 
+            _run_finished = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            _run_dur = round(time.monotonic() - _t0, 1)
             summary = (f"UA NIGHT CYCLE COMPLETE\n"
+                       f"  Run: {_run_id} {_run_started} → {_run_finished} ({_run_dur}s)\n"
                        f"  Files: {inventory['total_files']} ({inventory['total_lines']:,} lines)\n"
                        f"  Patterns: {sum(len(f['patterns']) for f in analysis)}\n"
                        f"  Routes: {sum(len(f['routes']) for f in analysis)}\n"
@@ -2170,7 +2192,10 @@ def _ua_night_cycle_impl_inner():
                        f"  Health: {health}/10")
 
             _log_audit("ua_night_cycle", {"files": inventory['total_files'], "nodes": nodes_saved,
-                                           "edges": edges_saved, "findings": len(findings), "health": health})
+                                           "edges": edges_saved, "findings": len(findings), "health": health,
+                                           "run_id": _run_id, "started_at": _run_started,
+                                           "finished_at": _run_finished, "duration_s": _run_dur,
+                                           "kg_active": _kg_active})
 
             # #728 B.9: kg_temporal — строка KG-итога Grapher в payload
             # night-cycle. Прежде Phase 1c AdminNightCycle (dept/admin.mlog)
@@ -2179,9 +2204,12 @@ def _ua_night_cycle_impl_inner():
             # 02:06:33–02:09:12 поверх night-cycle 02:03–02:05, наложился на
             # keys night-check и NightTickSlot). Итог одной записи — здесь.
             kg_temporal = (f"KG temporal: +{kg_res['inserted']} new, ~{kg_res['updated']} updated, "
-                           f"={kg_res['noop']} unchanged, -{kg_res['closed_missing']} closed")
+                           f"={kg_res['noop']} unchanged, -{kg_res['closed_missing']} closed, "
+                           f"активных {_kg_active}")
             return {'status': 'ok', 'summary': summary, 'health_score': health,
-                    'findings_count': len(findings), 'kg_temporal': kg_temporal}
+                    'findings_count': len(findings), 'kg_temporal': kg_temporal,
+                    'run_id': _run_id, 'started_at': _run_started,
+                    'finished_at': _run_finished, 'duration_s': _run_dur}
         finally:
             # #728 B.6: гейт снят на любом пути (OOM/исключение не оставляют
             # вечного 409 для graph/keys — держатель сбрасывается)

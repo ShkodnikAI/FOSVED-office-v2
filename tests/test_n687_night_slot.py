@@ -45,8 +45,10 @@ UPSTREAM_PORT = 4000
 CRON_SECRET = "n687-night-test"
 
 # Переход v0.40.1 (26.11): serve/night-лейн — см. reason скипа ниже. Refs #783.
+# Скип перехода 0.40.1 (serve-лейн закрыт) СНЯТ в волне #804/#807:
+# ценз 8 (артефакты #801, UNTRUSTED_DECISION 0), serve-гейт №523 GREEN
+# на 0.41.0/0.42.0 — блокеров старта офиса больше нет. Refs #778.
 pytestmark = [
-    pytest.mark.skip(reason="переход v0.40.1: serve-лейн закрыт — гейты 0.40.x (№523 семантические находки, №950/№952) блокируют старт офиса (ценз 308, лицензирование закрыто profile licensing ADR-0202); снятие — фикc-волна #784. Refs #783"),
     pytest.mark.skipif(not MLOG.exists() or os.name != "posix",
                        reason="нужен bin/mlog (Linux)"),
 ]
@@ -304,6 +306,13 @@ def test_night_slot_survives_and_parses_phases(tmp_path, upstream):
         assert "night=FAIL" not in tick, tick[-1500:]
         assert "parse_json" not in tick, tick[-1500:]
         assert "UA NIGHT CYCLE TEST OK" in night, night[-2500:]
+        # #778 п.5: идентичность ночного прогона — метки старта/финиша слота
+        # (эпохи) в ленте ночи: дословный повтор текста двух ночей отличим
+        # от кэша по этим числам; длительность неотрицательна.
+        run_lines = [l for l in night.splitlines() if l.startswith("Прогон ночи: ")]
+        assert run_lines, "метка прогона ночи потеряна:\n" + night[-800:]
+        import re as _re
+        assert _re.search(r"^Прогон ночи: \d+ → \d+ \(\d+ c\)$", run_lines[0]), run_lines[0]
         assert "Phase 5: Ключи и провайдеры" in night and "ok (17/17)" in night, night[-2500:]
         assert upstream["hits"].get("POST /admin/keys/night-check", 0) >= 1, "фаза ключей не вызывалась"
         usage = _outbox_texts(db_path, "usage-by-key")
@@ -327,6 +336,41 @@ def test_night_slot_survives_non_json_phase(tmp_path, upstream):
         assert "Phase 5: Ключи и провайдеры" in night and "ok (17/17)" in night, night[-2500:]
         assert upstream["hits"].get("POST /admin/keys/night-check", 0) >= 1, "фаза ключей не выполнилась после сбоя UA"
         assert "partial" in night, "честный статус partial потерян:\n" + night[-800:]
+
+
+# ──────────────────── #778 LLM-NIGHT-1: причина и живость ночи ────────────────────
+
+def test_n778_ua_failed_reason_surfaced(tmp_path, upstream):
+    """#778 п.2: задание UA state=failed — причина (поле error статуса
+    реестра №596) видна в ночной ленте: «state=failed — <текст ошибки>»,
+    не голый state. Слот живёт (partial), прочие фазы выполняются."""
+    for db_path, _proc in _run_night_scenario(tmp_path, upstream, extra_config={
+        "GET /admin-ua/night-cycle/status": (200, {"status": "failed",
+                                                  "error": "database is locked (n778 probe)"}),
+    }):
+        tick = "\n".join(_outbox_texts(db_path, "night-tick"))
+        night = "\n".join(_outbox_texts(db_path, "night"))
+        assert "night=FAIL" not in tick, "слот упал целиком:\n" + tick[-1500:]
+        assert ("задание UA не завершилось: state=failed — database is locked (n778 probe)"
+                in night), "причина UA-failed не попала в ленту:\n" + night[-2500:]
+        assert "partial" in night, "честный статус partial потерян:\n" + night[-800:]
+        # прочие фазы не задеты сбоем UA
+        assert "Phase 5: Ключи и провайдеры" in night, night[-2500:]
+        assert upstream["hits"].get("POST /admin/keys/night-check", 0) >= 1, "фаза ключей не выполнилась после сбоя UA"
+
+
+def test_n778_ua_failed_null_error_falls_to_registry_default(tmp_path, upstream):
+    """#778 п.2 (граница): failed с error=null — PollJobStatus подставляет
+    честный дефолт реестра «job failed» (json_get на null берёт default),
+    хвоста «— null» нет; метка прогона ночи при этом жива."""
+    for db_path, _proc in _run_night_scenario(tmp_path, upstream, extra_config={
+        "GET /admin-ua/night-cycle/status": (200, {"status": "failed", "error": None}),
+    }):
+        night = "\n".join(_outbox_texts(db_path, "night"))
+        assert "задание UA не завершилось: state=failed — job failed" in night, night[-2500:]
+        assert "null" not in night.split("Phase 0: UA Analysis")[1][:300], "null-хвост нечестен"
+        assert "partial" in night, night[-800:]
+        assert any(l.startswith("Прогон ночи: ") for l in night.splitlines()), night[:400]
 
 
 # ──────────────────── №707 NIGHT-3: здоровье в шапке ночи ────────────────────
