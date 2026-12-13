@@ -131,7 +131,8 @@ class TestGateEndToEnd:
         tmp = tempfile.TemporaryDirectory()
         cwd = Path(tmp.name)
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+                   GIT_COMMIT_GPGSIGN="0")  # runner с форсированной подписью
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=cwd, check=True)
         (cwd / "app.mlog").write_text("a\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=cwd, check=True, env=env)
@@ -168,6 +169,10 @@ class TestGateEndToEnd:
             assert r3.returncode == 2 and "lib.py" in r3.stdout
 
     def test_missing_ocr_reported_honestly(self):
+        import shutil as _sh
+        if _sh.which('ocr') is not None:
+            import pytest as _pt
+            _pt.skip('ocr CLI присутствует в PATH — ветка rc=1 неприменима')
         tmp, cwd, env = self._repo_with_commit()
         with tmp:
             head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd,
