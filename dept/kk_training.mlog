@@ -100,6 +100,14 @@ pattern KKDayUtc() -> String {
   return to_string(json_get(get(rows, 0.0), "d", ""))
 }
 
+// #782 KK-1.2: вчерашний UTC-день накопителей — окно 24 ч карточки
+// накрывает до двух UTC-дней (07:15 Минск = 04:15 UTC), причины из
+// kk_rej_flat читаются по обоим ключам.
+pattern KKDayPrevUtc() -> String {
+  let rows = query("SELECT date('now', '-1 day') AS d", [])
+  return to_string(json_get(get(rows, 0.0), "d", ""))
+}
+
 // ── Бюджет Кавальни (наряд: генерация и разрешение — daily_budget_kavalnya).
 // Единая точка чтения по образцу OSPLimitRead: system_settings → kv → 3.0
 // (значение seeded CardSeedBudgets для kavalnya). off/пусто — enforcement снят.
@@ -941,6 +949,65 @@ pattern KKLine24hCore() -> String {
   return line
 }
 
+// ── #782 KK-1.2: причины провалов за окно 24 ч — в карточку /kk ──────────
+// Наряд: владелец видит «провал формы 2», не видит почему. Здесь — строка
+// по каждому провалу в формате наряда «отдел — причина», источники:
+// note kk_answers (провал формы ответа), kk_rej_flat за оба UTC-дня окна
+// (валидатор отклонил вопрос: накопитель — день-scoped), спорные исходы
+// (evidence_quote kk_outcomes). Пустое окно — пустая строка (секция
+// карточки не рисуется вовсе). Подсчёт числа провалов — НЕ здесь: строка
+// брифа/карточки 24ч остаётся единственным счётчиком (KKStats24h, запрет
+// второй реализации подсчёта — аудитор 07.11); здесь только причины уже
+// посчитанных провалов. Лимиты читаемости: 3 строки note + 3 спорных +
+// 4 строки валидатора (по отделам волны, свёрнуты в одну строку каждую).
+pattern KKFailReasonLines24h() -> String {
+  let _ = KKEnsureSchema()
+  let mut out = ""
+  // 1) провалы формы ответов (note непустой = провал, наряд C): последние 3
+  let frows = TryVal(try query("SELECT q.dept AS dept, a.note AS note FROM kk_answers a JOIN kk_questions q ON a.question_id = q.id WHERE a.created_at > datetime('now', '-1 day') AND trim(a.note) != '' ORDER BY a.id DESC LIMIT 3", []))
+  if ct_eq(to_string(frows), "()") == false then {
+    each fr in frows {
+      let f_dept = trim(to_string(json_get(fr, "dept", "")))
+      let reason = substring(trim(to_string(json_get(fr, "note", ""))), 0.0, 100.0)
+      if ct_eq(reason, "") == false then {
+        if ct_eq(out, "") then { let out = KKDeptName(f_dept) + " — форма ответа: " + reason } else { let out = out + "\n" + KKDeptName(f_dept) + " — форма ответа: " + reason }
+      }
+    }
+  }
+  // 2) отклонения валидатора вопросов (kk_rej_flat): день-scoped накопитель,
+  // окно 24 ч накрывает сегодня + вчера — обе метки в одну строку отдела
+  each d in KKWaveDepts() {
+    let dept = to_string(d)
+    let flat_t = kv_get("kk_rej_flat:" + dept + ":" + KKDayUtc())
+    let flat_p = kv_get("kk_rej_flat:" + dept + ":" + KKDayPrevUtc())
+    let mut flat = ""
+    if ct_eq(flat_t, "") == false then { let flat = flat_t }
+    if ct_eq(flat_p, "") == false then {
+      if ct_eq(flat, "") then { let flat = flat_p } else { let flat = flat + "," + flat_p }
+    }
+    if ct_eq(flat, "") == false then {
+      let n_rej = to_float(length(split(flat, ",")))
+      let reasons_s = KKReasonsFrom(flat)
+      let mut rej_line = KKDeptName(dept) + " — валидатор отклонил " + to_string(to_int(n_rej))
+      if ct_eq(reasons_s, "") == false then { let rej_line = rej_line + ": " + reasons_s }
+      if ct_eq(out, "") then { let out = rej_line } else { let out = out + "\n" + rej_line }
+    }
+  }
+  // 3) спорные исходы (наряд D.5): причина спора — evidence_quote;
+  // kk_outcomes без id-колонки (schema #671) — порядок по rowid (вставка)
+  let drows = TryVal(try query("SELECT q.dept AS dept, o.evidence_quote AS why FROM kk_outcomes o JOIN kk_questions q ON o.question_id = q.id WHERE o.resolved_at > datetime('now', '-1 day') AND o.outcome = 'disputed' ORDER BY o.rowid DESC LIMIT 3", []))
+  if ct_eq(to_string(drows), "()") == false then {
+    each dr in drows {
+      let d_dept = trim(to_string(json_get(dr, "dept", "")))
+      let why = trim(to_string(json_get(dr, "why", "")))
+      if ct_eq(why, "") then { let why = "не указана" }
+      let d_line = KKDeptName(d_dept) + " — спорный исход: " + substring(why, 0.0, 100.0)
+      if ct_eq(out, "") then { let out = d_line } else { let out = out + "\n" + d_line }
+    }
+  }
+  return out
+}
+
 // ── SVG-инфографика (наряд E): палитра Monolith F (dept/visual.mlog 437-444)
 // Рендер — существующий путь RenderSvgPdfViaProxy → /render-svg-pdf (MuPDF).
 pattern KKXmlEsc(s: String) -> String {
@@ -1006,19 +1073,35 @@ pattern KKStatsSvg() -> String {
     }
     let y = y + 128.0
   }
+  // #782 KK-1.2: секция причин провалов — «отдел — причина» по каждому
+  // провалу 24 ч (note/kk_rej_flat) и спорным исходам. Провалов нет —
+  // секции нет вовсе (карточка без шума); высота SVG динамическая
+  // (рендер берёт размеры из головы SVG, MuPDF).
+  let reasons = TryVal(try KKFailReasonLines24h())
+  let mut ry = y + 8.0
+  let mut rsec = ""
+  if ct_eq(to_string(reasons), "()") == false and ct_eq(trim(to_string(reasons)), "") == false then {
+    let rsec = rsec + "<text x=\"48\" y=\"" + to_string(ry) + "\" font-family=\"DejaVu Sans\" font-size=\"16\" fill=\"#E0B56A\">ПРОВАЛЫ (24ч) — причины</text>"
+    let ry = ry + 26.0
+    each rl in split(to_string(reasons), "\n") {
+      let rsec = rsec + "<text x=\"48\" y=\"" + to_string(ry) + "\" font-family=\"DejaVu Sans\" font-size=\"12\" fill=\"#EEF0F2\">" + KKXmlEsc(substring(to_string(rl), 0.0, 110.0)) + "</text>"
+      let ry = ry + 18.0
+    }
+    let ry = ry + 14.0
+  }
   // Подвал — строка брифа дословно (многострочно: строки недоборов)
   let line = TryVal(try KKLine24hCore())
   let mut foot = "Кавальня: нет данных за сутки"
   if ct_eq(to_string(line), "()") == false and ct_eq(trim(to_string(line)), "") == false then { let foot = to_string(line) }
   let flines = split(foot, "\n")
   let mut footer = ""
-  let mut fy = y + 8.0
+  let mut fy = ry + 8.0
   each ln in flines {
     let footer = footer + "<text x=\"48\" y=\"" + to_string(fy) + "\" font-family=\"DejaVu Sans\" font-size=\"13\" fill=\"#9AA0A8\">" + KKXmlEsc(to_string(ln)) + "</text>"
     let fy = fy + 20.0
   }
   let h = fy + 40.0
-  return KKSvgHead(h, "КАВАЛЬНЯ", "тренировочный контур") + body + footer + "<line x1=\"48\" y1=\"" + to_string(fy + 4.0) + "\" x2=\"752\" y2=\"" + to_string(fy + 4.0) + "\" stroke=\"#FFAA50\" stroke-opacity=\"0.22\" stroke-width=\"1\"/>" + "<text x=\"48\" y=\"" + to_string(fy + 28.0) + "\" font-family=\"DejaVu Sans\" font-size=\"13\" fill=\"#9AA0A8\">FOSVED · Кавальня · столбцы — средний балл по неделям (1 = максимум); 24ч — те же числа, что в строке сводки</text></svg>"
+  return KKSvgHead(h, "КАВАЛЬНЯ", "тренировочный контур") + body + rsec + footer + "<line x1=\"48\" y1=\"" + to_string(fy + 4.0) + "\" x2=\"752\" y2=\"" + to_string(fy + 4.0) + "\" stroke=\"#FFAA50\" stroke-opacity=\"0.22\" stroke-width=\"1\"/>" + "<text x=\"48\" y=\"" + to_string(fy + 28.0) + "\" font-family=\"DejaVu Sans\" font-size=\"13\" fill=\"#9AA0A8\">FOSVED · Кавальня · столбцы — средний балл по неделям (1 = максимум); 24ч — те же числа, что в строке сводки</text></svg>"
 }
 
 // Карточка отдела /kk <dept>: блок 24ч (та же функция, что строка брифа),
@@ -1287,6 +1370,13 @@ pattern KKTestCleanup() -> String {
   let _ = db_execute_with_grant(g14, "DELETE FROM kk_questions WHERE norm LIKE 'n711%'", [])
   let _ = kv_set("kk_rej_flat:finance:" + KKDayUtc(), "")
   let _ = kv_set("kk_ai_fail:finance:" + KKDayUtc(), "")
+  // #782 KK-1.2: строки фикстур наряда (n782%) — таблицы те же
+  let g15 = grant_issue("db:delete:kk_outcomes", 3600.0, "n", 500)
+  let _ = db_execute_with_grant(g15, "DELETE FROM kk_outcomes WHERE question_id IN (SELECT id FROM kk_questions WHERE norm LIKE 'n782%')", [])
+  let g16 = grant_issue("db:delete:kk_answers", 3600.0, "n", 500)
+  let _ = db_execute_with_grant(g16, "DELETE FROM kk_answers WHERE question_id IN (SELECT id FROM kk_questions WHERE norm LIKE 'n782%')", [])
+  let g17 = grant_issue("db:delete:kk_questions", 3600.0, "n", 500)
+  let _ = db_execute_with_grant(g17, "DELETE FROM kk_questions WHERE norm LIKE 'n782%'", [])
   // #684 A.5.1: накопители плана дня — сброс
   let _ = kv_set("kk_acc_t1:n671dept:" + KKDayUtc(), "")
   let _ = kv_set("kk_acc_t7:n671dept:" + KKDayUtc(), "")
@@ -1453,6 +1543,35 @@ test "n684: строка сводки — формат 24ч, разбивка, �
   // окно честное: слово «вчера» в строке не появляется
   assert_eq(KKCountIn(line, "вчера"), 0.0)
   let _ = KKTestCleanup()
+  let _ = db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('kk_enabled', 'off')", [])
+}
+
+test "n782: причины провалов 24ч — отдел — причина (note/валидатор/спорный) в карточку /kk" {
+  let _ = KKEnsureSchema()
+  let _ = KKTestCleanup()
+  let _ = db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('kk_enabled', 'on')", [])
+  // провал формы ответа (note) — юр; спорный исход — ОСП; валидатор — ЛЗ
+  let q1 = KKInsertQuestion("legal", "n782 вопрос юр провал формы", "binary", 1.0, time() + 86400.0, "{\"desc\":\"правило\"}", "https://example.org/a")
+  let _ = KKAnswerRecord(q1, "legal", 0.0, "{}", "{}", "хвост карточки не распознан: нет claim")
+  let q2 = KKInsertQuestion("osp", "n782 вопрос ОСП спорный", "binary", 1.0, time() + 86400.0, "{\"desc\":\"правило\"}", "https://example.org/b")
+  let _ = db_execute("UPDATE kk_questions SET status = 'disputed' WHERE id = ?1", [to_string(q2)])
+  let _ = db_execute("INSERT INTO kk_outcomes (question_id, outcome, evidence_url, evidence_quote, resolved_by) VALUES (?1, 'disputed', 'https://example.org/s', 'n782 причина спора', 'owner')", [to_string(q2)])
+  let _ = kv_set("kk_rej_flat:lz:" + KKDayUtc(), "нет source_url,дубль")
+  // строки причин: формат наряда «отдел — причина»
+  let lines = KKFailReasonLines24h()
+  assert_contains(lines, "юристы — форма ответа: хвост карточки не распознан: нет claim")
+  assert_contains(lines, "ЛЗ — валидатор отклонил 2: нет source_url (1), дубль (1)")
+  assert_contains(lines, "ОСП — спорный исход: n782 причина спора")
+  // карточка /kk несёт секцию причин (заголовок + строки, XML-экранировано)
+  let svg = KKStatsSvg()
+  assert_contains(svg, "ПРОВАЛЫ (24ч) — причины")
+  assert_contains(svg, "юристы — форма ответа: хвост карточки не распознан: нет claim")
+  assert_contains(svg, "ЛЗ — валидатор отклонил 2: нет source_url (1), дубль (1)")
+  assert_contains(svg, "ОСП — спорный исход: n782 причина спора")
+  // чистое окно (после уборки) — секции в карточке нет
+  let _ = KKTestCleanup()
+  let svg_clean = KKStatsSvg()
+  assert_eq(KKCountIn(svg_clean, "ПРОВАЛЫ (24ч)"), 0.0)
   let _ = db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('kk_enabled', 'off')", [])
 }
 
