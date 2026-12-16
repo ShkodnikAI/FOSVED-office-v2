@@ -441,7 +441,7 @@ DEPT_COLORS = {
 
 DEPT_NAMES = {
     'yana': 'Yana — Шеф де кабинета', 'osp': 'ОСП · Стратегическое планирование',
-    'lz': 'ЛЗ · Лаборатория знаний', 'expert': 'Эксперт · Подготовка к встрече',
+    'lz': 'ЛЗ · Лаборатория знаний', 'expert': 'Эксперт · Профессиональный анализ',
     'marketing': 'Маркетинг', 'finance': 'Финансы', 'legal': 'Юрист',
     'dev': 'Dev · Разработка', 'design': 'Дизайн · UI/UX', 'qa': 'QA · Тестирование',
     'visual': 'Визуал · Инфографика', 'engineering': 'Инженерия · Расчёты',
@@ -451,7 +451,7 @@ DEPT_NAMES = {
 DEPT_HASHTAGS = {
     'osp': '#OSP #analytics #strategy',
     'lz': '#LZ #technology #politics #economics #geopolitics #research',
-    'expert': '#Expert #briefing #meeting #negotiations',
+    'expert': '#Expert #analysis #research',
     'marketing': '#Marketing #audience',
     'finance': '#Finance #cashflow',
     'legal': '#Legal #contracts',
