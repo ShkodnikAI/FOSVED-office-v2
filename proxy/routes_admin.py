@@ -2521,7 +2521,13 @@ def api_integrations_list():
     out = []
     for item in INTEGRATIONS_REGISTRY:
         current = get_secret(item["env_key"])
-        h = health_by_key.get(item["env_key"])
+        # #780 KEYS-4: deferred — осознанное решение реестра (ключ 401, решения
+        # «обновить» нет): показываем статус «deferred» вместо протухшего
+        # «invalid (401)» из key_health_status — шум снят и в Mini App.
+        if item.get("deferred"):
+            h = None
+        else:
+            h = health_by_key.get(item["env_key"])
         out.append({
             "id": item["env_key"],
             "label": item["label"],
@@ -2529,9 +2535,13 @@ def api_integrations_list():
             "connected": bool(current),
             "masked": secrets_crypto.mask_value(current) if current else None,
             "source": "db" if _has_db_override(item["env_key"]) else ("env" if current else "none"),
-            "health": (h["status"] if h else None),
-            "health_code": (h["http_code"] if h else None),
-            "checked_at": (h["checked_at"] if h else None),
+            "deferred": bool(item.get("deferred")),
+            "health": ("deferred" if item.get("deferred") else
+                       (h["status"] if h else None)),
+            "health_code": (None if item.get("deferred") else
+                             (h["http_code"] if h else None)),
+            "checked_at": (None if item.get("deferred") else
+                           (h["checked_at"] if h else None)),
         })
     return jsonify({"status": "ok", "integrations": out, "master_key_configured": secrets_crypto.is_configured()})
 
