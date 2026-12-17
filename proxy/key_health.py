@@ -17,6 +17,12 @@ OpenAI/Anthropic — False; открытые/нейтральные — True) и
 Grok (xAI), NVIDIA и Яндекс.Маркет — 14 ключей. История проверок в
 key_health_status не чистится.
 
+17.12 (#780 KEYS-4, п.2/п.3): ключи с "deferred": True в манифесте —
+осознанное решение реестра (не «обновить», не «вывести»): ночной проверкой
+не проверяются (шума брифа нет), ручная проверка из Mini App остаётся
+честной. Утренняя строка «Ключи» фильтруется по ЖИВОМУ манифесту —
+протухшие строки выведенных ключей (#715) не попадают в бриф вечно.
+
 Правила наряда:
 - дешёвый вызов с авторизацией на каждый ключ, таймаут <= 10 c, без расхода
   платных токенов;
@@ -95,6 +101,12 @@ KEY_MANIFEST = [
      "why": "LLM-провайдер (mlog llm-блок, app.mlog).",
      "check": {"type": "openai_models", "url": "https://api.sakana.ai/v1/models"}},
     {"env_key": "QWEN_API_KEY", "label": "Qwen (Alibaba)", "kind": "model",  # №586 A.1
+     # #780 KEYS-4 п.2/п.3: ключ 401 (прод с 25.11), решения владельца
+     # «обновить» не поступало — осознанное решение в реестре: deferred
+     # (не проверяется ночью, шума брифа нет). PROVIDERS/роутинг №586 не
+     # тронуты — ключ оживляется установкой QWEN_API_KEY без правок кода;
+     # ручная проверка из Mini App остаётся честной (401).
+     "deferred": True,
      "required": False, "sanctions_ok": True,
      "how_link": "https://bailian.console.alibabacloud.com",
      "why": "LLM-провайдер (DashScope, OpenAI-совместимый режим; регион — QWEN_BASE_URL).",
@@ -282,12 +294,19 @@ def check_entry(entry):
 
 
 def check_all(timeout=TIMEOUT_S):
-    """Проверить весь манифест параллельно (таймаут одного вызова <= timeout)."""
+    """Проверить весь манифест параллельно (таймаут одного вызова <= timeout).
+
+    #780 KEYS-4: записи с deferred=True не проверяются (осознанное решение
+    реестра — см. комментарий записи QWEN): итог «ok N/N» по живым ключам.
+    Ручная проверка из Mini App (check_entry_detailed) deferred не
+    обходит — остаётся честной (401).
+    """
     global _HTTP_TIMEOUT_S
     _HTTP_TIMEOUT_S = timeout
     started = time.strftime("%Y-%m-%d %H:%M:%S")
+    entries = [e for e in KEY_MANIFEST if not e.get("deferred")]
     with ThreadPoolExecutor(max_workers=8) as ex:
-        results = list(ex.map(check_entry, KEY_MANIFEST))
+        results = list(ex.map(check_entry, entries))
     problems = [r for r in results if r["status"] in ("invalid", "missing", "quota", "unreachable")]
     ok_count = sum(1 for r in results if r["status"] == "ok")
     return {
@@ -418,6 +437,14 @@ def build_morning_line(max_age_hours=26.0):
         return ""
     if not rows:
         return "🔑 Ключи: ещё не проверялись (первый ночной цикл после деплоя)"
+    # #780 KEYS-4: только ЖИВОЙ манифест — строки выведенных ключей (#715:
+    # grok/nvidia/яндекс-маркет) и deferred-ключей (qwen) не показываются:
+    # история key_health_status не чистится (#715), без фильтра протухший
+    # «invalid (403)» жил бы в утренней строке вечно — даже после деплоя.
+    live = {e["env_key"]: e["label"] for e in KEY_MANIFEST if not e.get("deferred")}
+    rows = [r for r in rows if r["env_key"] in live]
+    if not rows:
+        return "🔑 Ключи: ещё не проверялись (первый ночной цикл после деплоя)"
     # возраст по самой свежей проверке
     checked = [str(r["checked_at"]) for r in rows if r["checked_at"]]
     age_stale = False
@@ -434,7 +461,7 @@ def build_morning_line(max_age_hours=26.0):
         # #687 A.4: фактический возраст вместо «(>26 ч)» — прод 08.11 показывал
         # «>26 ч» при просрочке 17 суток.
         return f"🔑 Ключи: проверка НЕ выполнялась с {checked_at[:16]} UTC ({format_age_hours(age_h)}) ⚠️"
-    labels = {e["env_key"]: e["label"] for e in KEY_MANIFEST}
+    labels = live
     problems = [r for r in rows if r["status"] in ("invalid", "missing", "quota", "unreachable")]
     total = len(rows)
     ok_count = sum(1 for r in rows if r["status"] == "ok")
