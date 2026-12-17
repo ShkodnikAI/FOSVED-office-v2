@@ -198,9 +198,12 @@ def test_a3_night_check_route_saves(monkeypatch, fake_keys_env):
     r = flask_app.test_client().post("/admin/keys/night-check", json={})
     assert r.status_code == 200
     d = r.get_json()
-    assert d["status"] == "ok" and d["total"] == len(key_health.KEY_MANIFEST)
+    # #780 KEYS-4: итог — по ЖИВОМУ манифесту (deferred-ключи не проверяются:
+    # qwen 401 с 25.11 — осознанное решение реестра, см. test_n780_keys4)
+    live = [e for e in key_health.KEY_MANIFEST if not e.get("deferred")]
+    assert d["status"] == "ok" and d["total"] == len(live)
     rows = _query("SELECT COUNT(*) AS c FROM key_health_status", fetch=True)
-    assert rows[0]["c"] == len(key_health.KEY_MANIFEST), "ночная фаза не сохранила результат"
+    assert rows[0]["c"] == len(live), "ночная фаза не сохранила результат"
 
 
 def test_a3_manual_keys_route_saves(monkeypatch, fake_keys_env):
@@ -208,5 +211,7 @@ def test_a3_manual_keys_route_saves(monkeypatch, fake_keys_env):
     r = flask_app.test_client().get("/admin/keys/run")
     assert r.status_code == 200
     assert "Проверка ключей" in r.get_data(as_text=True)
+    # #780 KEYS-4: сохраняются только живые записи (deferred не проверяется)
+    live = [e for e in key_health.KEY_MANIFEST if not e.get("deferred")]
     rows = _query("SELECT COUNT(*) AS c FROM key_health_status", fetch=True)
-    assert rows[0]["c"] == len(key_health.KEY_MANIFEST), "ручной путь не сохранил результат"
+    assert rows[0]["c"] == len(live), "ручной путь не сохранил результат"
