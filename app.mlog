@@ -3317,6 +3317,37 @@ pattern WebhookBody() -> String {
         }
         return respond("200 ok")
       }
+      // #819 APPROVAL-1: решение владельца по inline-запросу approval
+      // (approval:<approval_id>:approve|deny). Жмёт только владелец
+      // (гвард от_id, как rt: №587). Python answer_approval фиксирует статус
+      // (expired → auto-deny); исполнение действия гвардится verify
+      // payload_hash (tamper-proof) на call_python-мосте.
+      if starts_with(cb_data, "approval:") then {
+        let ap_user = redact(to_string(json_get(data, "callback_query.from.id", "0")), "all")
+        if ap_user != redact(env("OWNER_TELEGRAM_ID"), "all") then {
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id, text: "Решает только владелец офиса", show_alert: false}), "all"), "application/json"))
+          return respond("200 ok")
+        }
+        let ap_parts = split(substring(cb_data, 9.0, length(cb_data)), ":")
+        if length(ap_parts) == 2.0 then {
+          let ap_id = redact(trim(to_string(get(ap_parts, 0))), "all")
+          let ap_decision = redact(trim(to_string(get(ap_parts, 1))), "all")
+          let ap_body = json_encode({approval_id: ap_id, decision: ap_decision, message_id: to_float(json_get(data, "callback_query.message.message_id", "0")), chat_id: cb_chat_id})
+          let ap_result = TryVal(try http_post("http://127.0.0.1:4000/admin/approval/answer", redact(ap_body, "all"), "application/json"))
+          if redact(to_string(ap_result), "hash_only") == redact("()", "hash_only") then {
+            let _ = SendTelegramReply(cb_chat_id, "Approval: шлюз решения недоступен (Python не ответил).")
+            return respond("200 ok")
+          }
+          let ap_parsed = TryVal(try parse_json(to_string(ap_result)))
+          let mut ap_note = redact(to_string(json_get(ap_parsed, "note", "")), "all")
+          if redact(ap_note, "hash_only") == redact("", "hash_only") then {
+            let ap_note = redact(to_string(json_get(ap_parsed, "error", "неизвестно")), "all")
+          }
+          let _ = TryVal(try http_post("http://127.0.0.1:4000/tg-api/answerCallbackQuery", redact(json_encode({callback_query_id: cb_id, text: substring(ap_note, 0.0, 180.0), show_alert: false}), "all"), "application/json"))
+          let _ = SendTelegramReply(cb_chat_id, "🔐 Approval " + ap_id + ": " + substring(ap_note, 0.0, 300.0))
+        }
+        return respond("200 ok")
+      }
       // Handle approve/reject narads
       if starts_with(cb_data, "approve_") then {
         let narad_id = redact(substring(cb_data, 8.0, length(cb_data)), "all")

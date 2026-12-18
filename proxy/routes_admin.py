@@ -2744,3 +2744,23 @@ def miniapp_spa_static(filepath):
              ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json",
              ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
     return Response(file_path.read_bytes(), mimetype=mimes.get(ext, "application/octet-stream"))
+
+
+@app.post("/admin/approval/answer")
+def admin_approval_answer():
+    """#819 APPROVAL-1: решение владельца по inline-запросу approval —
+    callback-ветка app.mlog (approval:<approval_id>:approve|deny).
+    Loopback-доверие (№376, как tg-api): зовёт только mlog-слой из webhook.
+    Python answer_approval фиксирует статус (PENDING→APPROVED/DENIED,
+    expired → auto-deny); кнопки гасятся replaceCallbackQueryMessage +
+    DisabledButton (10.3, мягко). Само исполнение действия гвардится
+    verify(approval_id, payload) — payload_hash (tamper-proof)."""
+    d = request.get_json(force=True) or {}
+    approval_id = str(d.get("approval_id", ""))
+    decision = str(d.get("decision", ""))
+    if not approval_id or decision not in ("approve", "deny"):
+        return jsonify({"ok": False, "error": "approval_id and decision (approve|deny) required"}), 400
+    from proxy.approval import answer_approval
+    res = answer_approval(approval_id, decision,
+                          chat_id=d.get("chat_id"), message_id=d.get("message_id"))
+    return jsonify(res)
