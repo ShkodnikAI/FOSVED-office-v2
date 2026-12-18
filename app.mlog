@@ -1876,6 +1876,33 @@ pattern NightUsageKeyLine() -> String {
   return usage_res
 }
 
+// ── #821 BOT-LOOP-1: строка ночной сводки — бот-раунды деп↔деп ──────
+// Счётчики суток пишет team.mlog (TeamLoopDayBump). Пусто в тихий день
+// (без консультаций и блокировок) — лента без мусора. Алерт-форма (#821
+// п.3): сработавшие лимиты помечаются явно — ночная лента видит, что
+// диалог деп↔деп ждал человека.
+pattern NightBotLoopLine() -> String {
+  let rows = query("SELECT date('now', '+3 hours') AS d", [])
+  let mut day = ""
+  each r in rows { let day = to_string(json_get(r, "d", "")) }
+  let v = kv_get("bot_loop_day_" + day)
+  // kv-значение — untrusted: решения по redact-hash-сравнению
+  // (гвард test_secret_compare_serve: сырых ct_eq в app.mlog нет)
+  if redact(v, "hash_only") == redact("", "hash_only") then { return "" }
+  let j = parse_json(v)
+  if redact(to_string(j), "hash_only") == redact("()", "hash_only") then { return "" }
+  let consults = to_float(json_get(j, "consults", 0.0))
+  let blocks = to_float(json_get(j, "blocks", 0.0))
+  if consults == 0.0 then {
+    if blocks == 0.0 then { return "" }
+  }
+  let mut line = "🤖 Бот-раунды (деп↔деп) за сутки: " + to_string(consults) + " консультаций"
+  if blocks > 0.0 then {
+    let line = line + ", СРАБОТАЛ ЛИМИТ: " + to_string(blocks) + " блокировок (диалог ждал человека — BOT_MAX_ROUNDS_TURN)"
+  }
+  return line
+}
+
 pattern NightSlot() -> String {
   let _ = InitDB()
   // №707 A.2: старт слота — точка свежести для kv admin_last_health
@@ -1907,6 +1934,16 @@ pattern NightSlot() -> String {
   // #687 A.5: из конверта call-python извлекается поле result — в ленту уходит
   // текст отчёта, а не сырой конверт (прод 08.11: блок пришёл с обёрткой result/type).
   let _ = TryVal(try OutboxPut("usage-by-key", NightUsageKeyLine()))
+
+  // ── #821 BOT-LOOP-1: бот-раунды деп↔деп — лента ночной сводки 07:15 ──
+  // Пустая строка (тихий день) не кладётся — outbox без мусора. Ошибка
+  // отчёта ночную сводку не ломает (TryVal, образец usage-by-key выше).
+  let bot_loop_line = TryVal(try NightBotLoopLine())
+  if redact(to_string(bot_loop_line), "hash_only") != redact("()", "hash_only") then {
+    if redact(to_string(bot_loop_line), "hash_only") != redact("", "hash_only") then {
+      let _ = TryVal(try OutboxPut("bot-loop", to_string(bot_loop_line)))
+    }
+  }
 
   // Phase 0: UA Night Cycle (Scanner → Analyzer → Grapher → Reviewer → Documenter)
   // #485 A.3: счётчик недоступных фаз — основа честного статуса в итоге
@@ -2942,8 +2979,31 @@ pattern WebhookBody() -> String {
     let chat_id = redact(to_string(json_get(data, "message.chat.id", "0")), "all")
     let user_id = redact(to_string(json_get(data, "message.from.id", "0")), "all")
     let owner_id = env("OWNER_TELEGRAM_ID")
+    // #821 BOT-LOOP-1: never_reply_to_self + no_reply_to_pure_echo — гвард
+    // самозавода цикла «агент ответил агенту» (Telegram bot-to-bot 10.0,
+    // 08.05.2026; managed bots не заводятся — решение владельца 17.12).
+    // ДО owner-check: бот-апдейты дропаются даже при численном совпадении
+    // с владельцем (forwarded). Pure echo = via_bot БЕЗ текста; via_bot с
+    // текстом (владелец выбрал inline-результат) не трогаем. Решение по
+    // недоверенному JSON — redact-сравнение (hash_only, идиома №327).
+    let from_is_bot = to_string(json_get(data, "message.from.is_bot", "false"))
+    if redact(from_is_bot, "hash_only") == redact("true", "hash_only") or redact(from_is_bot, "hash_only") == redact("1", "hash_only") then {
+      let _ = AuditLog("bot_loop_guard", "webhook", "drop=self is_bot=" + redact(from_is_bot, "all"))
+      return respond("200 ok")
+    }
+    let via_bot_id = redact(to_string(json_get(data, "message.via_bot.id", "")), "hash_only")
+    if via_bot_id != "" then {
+      if redact(to_string(json_get(data, "message.text", "")), "hash_only") == redact("", "hash_only") then {
+        let _ = AuditLog("bot_loop_guard", "webhook", "drop=pure_echo via_bot=" + via_bot_id)
+        return respond("200 ok")
+      }
+    }
     // Owner check — ignore non-owner
     if redact(user_id, "hash_only") != redact(owner_id, "hash_only") then { return respond("200 ok") }
+
+    // #821: сообщение человека-владельца — граница раундов деп↔деп:
+    // счётчик bot_loop_turn обнуляется (TeamLoopTurnGuard снова пропускает).
+    let _ = TeamLoopHumanReset()
 
     // Idempotency: игнорируем быстрый повтор (в пределах 90 с), пропускаем медленный ретрай (WH-3)
     let update_id = redact(to_string(json_get(data, "update_id", "")), "all")
