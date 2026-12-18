@@ -3048,6 +3048,23 @@ def call_python_endpoint():
         _log_audit("call_python_blocked", {"module": module_name, "function": func_name}, "system")
         return jsonify({"error": f"Function '{func_name}' not allowed in '{module_name}'. Allowed: {list(allowed_funcs)}"}), 403
 
+    # #819 APPROVAL-1 (третий слой поверх Guardian, п.5: слои не обходят друг
+    # друга — Guardian-допуск выше уже сработал): high-risk вызов (classify
+    # approval.py) без живого approval НЕ исполняется; с approval —
+    # payload_hash сверяется (tamper-proof, DoD). Внутренний сбой слоя —
+    # fail-CLOSED для high (DoD), low-risk живёт всегда.
+    try:
+        from proxy.approval import enforce_payload, ApprovalDenied
+        enforce_payload(dept, f"py_{module_name}_{func_name}",
+                        {"args": args, "kwargs": kwargs},
+                        chat_id=d.get('chat_id'))
+    except ApprovalDenied as ad:
+        _log_audit("call_python_approval_denied", {"module": module_name, "function": func_name, "dept": dept, "reason": str(ad)[:200]}, dept)
+        return jsonify({"error": str(ad)}), 428
+    except Exception as e:
+        _log_audit("call_python_approval_error", {"module": module_name, "function": func_name, "dept": dept, "reason": str(e)[:200]}, dept)
+        return jsonify({"error": f"approval layer degraded, high-risk call blocked: {e}"}), 428
+
     try:
         import importlib
         try:
