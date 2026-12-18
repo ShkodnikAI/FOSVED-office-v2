@@ -248,4 +248,44 @@ def status_snapshot() -> dict:
                    "ratio": g["ratio"], "state": g["state"]},
         "depts": items,
         "econom": econom,
+        "bot_rounds": bot_rounds_today(),
     }
+
+
+def bot_rounds_today() -> dict:
+    """#821 BOT-LOOP-1 (п.3): раунды департамент↔департамент за сутки и
+    сработавшие лимиты — отдельный счётчик рядом с бюджетом (синергия:
+    тот же day-окно и та же БД, что spent_today). Окно дня — Минск
+    (UTC+3), как в team.mlog TeamLoopDayBump / scheduler.mlog:842:
+    UTC-день сдвигал бы ночной сброс и расходился бы с ночной лентой.
+    Ошибка чтения — не исключение: ноль + причина в лог, срез живёт."""
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    out = {"day_minsk": day, "consults_ok": 0, "rounds_limit_blocks": 0,
+           "self_echo_drops": 0}
+    try:
+        # created_at хранится в UTC (datetime('now')) → +3 часа = Минск;
+        # схема audit_log — timestamp/action (InitDB app.mlog), запись идёт
+        # через escape_json (utils.mlog) — в Python снимаем JSON-обрамление
+        rows = _query(
+            "SELECT action, details, COUNT(*) AS c FROM audit_log "
+            "WHERE date(timestamp, '+3 hours') = ? "
+            "AND (action = 'team_consult' OR action = 'bot_loop_guard') "
+            "GROUP BY action, details", [day], fetch=True) or []
+        for r in rows:
+            n = int(r["c"] or 0)
+            # прод-записи идут через escape_json (utils.mlog) — снимаем JSON-
+            # обрамление; стабы тестов пишут сырые строки. sqlite3.Row не
+            # имеет .get() — прямой доступ по ключам SELECT-колонок.
+            details = str(r["details"] or "").strip().strip('"')
+            action = str(r["action"] or "")
+            if action == "team_consult" and details.startswith("status=ok"):
+                out["consults_ok"] += n
+            elif action == "bot_loop_guard":
+                if details.startswith("rounds_limit"):
+                    out["rounds_limit_blocks"] += n
+                elif details.startswith("drop="):
+                    out["self_echo_drops"] += n
+    except Exception as e:
+        from proxy.core import _log_error
+        _log_error(f"bot rounds snapshot read failed: {e}", kind="budget_snapshot")
+    return out

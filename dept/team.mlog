@@ -250,11 +250,83 @@ pattern TeamEnvCount(name: String, default: Float) -> Float {
   return to_float(raw)
 }
 
+// ── #821 BOT-LOOP-1: раунды департамент↔департамент без человека ─────
+// Диалог деп↔деп глохнет по лимиту: BOT_MAX_ROUNDS_TURN (default 3) раундов
+// консультаций на один human-turn. Счётчик — kv "bot_loop_turn" {ts, used}
+// (TTL 1 ч: при пропавшем сбросе счётчик не застревает навечно); сброс —
+// TeamLoopHumanReset (WebhookBody, сообщение владельца-человека). Дневные
+// счётчики — kv "bot_loop_day_<дата Минск>" для ночной ленты (NightSlot)
+// и budget-среза (#821 п.3-4: алерт + аудит сработавших лимитов).
+pattern TeamLoopTurnUsed() -> Float {
+  let v = kv_get("bot_loop_turn")
+  if ct_eq(v, "") then { return 0.0 }
+  let j = parse_json(v)
+  if ct_eq(to_string(j), "()") then { return 0.0 }
+  let ts = to_float(json_get(j, "ts", 0.0))
+  if to_float(now()) - ts > 3600.0 then { return 0.0 }
+  return to_float(json_get(j, "used", 0.0))
+}
+
+// Возвращает "ok" (раунд разрешён) или "block|<причина>" — TeamConsult
+// возвращает причину владельцу, не тратя бюджет. Аудит: кто, куда, сколько
+// раундов (п.4 наряда); лимит-отказ — в дневной счётчик блокировок.
+pattern TeamLoopTurnGuard(from_dept: String, to_dept: String, skill: String) -> String {
+  let max_r = TeamEnvCount("BOT_MAX_ROUNDS_TURN", 3.0)
+  let used = TeamLoopTurnUsed()
+  if used >= max_r then {
+    let _ = TeamLoopDayBump("blocks")
+    let _ = try AuditLog("bot_loop_guard", from_dept, "rounds_limit to=" + to_dept + " skill=" + skill + " used=" + to_string(used) + " max=" + to_string(max_r))
+    return "block|консультация отклонена: " + to_string(max_r) + " раундов департамент↔департамент без человека — жду владельца (BOT_MAX_ROUNDS_TURN)"
+  }
+  return "ok"
+}
+
+pattern TeamLoopTurnCharge() -> String {
+  let used = TeamLoopTurnUsed() + 1.0
+  let _ = kv_set("bot_loop_turn", json_encode({ts: now(), used: used}))
+  let _ = TeamLoopDayBump("consults")
+  return "ok"
+}
+
+// Человеческое сообщение — граница раундов (вызывает WebhookBody после
+// owner-check; отдельный паттерн — чтобы тест-харнесс звал напрямую).
+pattern TeamLoopHumanReset() -> String {
+  let _ = kv_set("bot_loop_turn", json_encode({ts: now(), used: 0.0}))
+  return "ok"
+}
+
+// Дневные счётчики. Дата — SQL date('now','+3 hours') (Минск=UTC+3,
+// идиома scheduler.mlog:842): UTC-день сдвигал бы ночной сброс.
+pattern TeamLoopDayBump(kind: String) -> String {
+  let rows = query("SELECT date('now', '+3 hours') AS d", [])
+  let mut day = ""
+  each r in rows { let day = to_string(json_get(r, "d", "")) }
+  let key = "bot_loop_day_" + day
+  let v = kv_get(key)
+  let mut consults = 0.0
+  let mut blocks = 0.0
+  if ct_eq(v, "") == false then {
+    let j = parse_json(v)
+    if ct_eq(to_string(j), "()") == false then {
+      let consults = to_float(json_get(j, "consults", 0.0))
+      let blocks = to_float(json_get(j, "blocks", 0.0))
+    }
+  }
+  if kind == "blocks" then {
+    let blocks = blocks + 1.0
+  } else {
+    let consults = consults + 1.0
+  }
+  let _ = kv_set(key, json_encode({consults: consults, blocks: blocks}))
+  return "ok"
+}
+
 // ── A.4: Примитив консультации ───────────────────────────────────────
-// Порядок проверок: глубина - кэш - бюджет консультаций - бюджет LLM -
-// реестр - диспетчеризация. Кэш до бюджета: попадание не тратит квоту.
-// Диспетчеризация — bare try: падение навыка даёт честный отказ, а не
-// пустоту; стек и тихий флаг снимаются на обоих путях.
+// Порядок проверок: глубина - кэш - раунды деп↔деп (#821) - бюджет
+// консультаций - бюджет LLM - реестр - диспетчеризация. Кэш до бюджета:
+// попадание не тратит квоту. Диспетчеризация — bare try: падение навыка
+// даёт честный отказ, а не пустоту; стек и тихий флаг снимаются на обоих
+// путях.
 pattern TeamConsult(from_dept: String, to_dept: String, skill: String, question: String, context: String) -> String {
   if TeamStackActive() then {
     let _ = try AuditLog("team_consult", from_dept, "status=refused reason=depth to=" + to_dept + " skill=" + skill)
@@ -265,6 +337,15 @@ pattern TeamConsult(from_dept: String, to_dept: String, skill: String, question:
   if ct_eq(cached, "") == false then {
     let _ = try AuditLog("team_consult", from_dept, "status=cache_hit to=" + to_dept + " skill=" + skill)
     return cached
+  }
+  // #821 BOT-LOOP-1: раунды департамент↔департамент без человека — отдельный
+  // гвард поверх depth-1: BOT_MAX_ROUNDS_TURN (default 3) на один human-turn;
+  // сброс — человеческое сообщение владельца (app.mlog WebhookBody →
+  // TeamLoopHumanReset). До бюджетных гвардов: заблокированный раунд не
+  // тратит ни консультации, ни LLM-вызовы (DoD: бюджет не расходится).
+  let loop_guard = TeamLoopTurnGuard(from_dept, to_dept, skill)
+  if starts_with(loop_guard, "block|") then {
+    return "(" + substring(loop_guard, 7.0, length(loop_guard)) + ")"
   }
   let max_c = TeamEnvCount("TEAM_MAX_CONSULTS", 3.0)
   if TeamBudgetUsed() >= max_c then {
@@ -299,6 +380,8 @@ pattern TeamConsult(from_dept: String, to_dept: String, skill: String, question:
   let cost = TeamSkillCost(to_dept, skill)
   if cost > 0.0 then { let _ = TeamLLMCharge(cost) }
   let _ = TeamBudgetCharge()
+  // #821: раунд состоялся — инкремент счётчика bot_loop_turn + дневного.
+  let _ = TeamLoopTurnCharge()
   let _ = try AuditLog("team_consult", from_dept, "status=ok to=" + to_dept + " skill=" + skill + " cost_llm=" + to_string(cost))
   return answer
 }
