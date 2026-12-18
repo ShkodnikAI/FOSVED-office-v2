@@ -451,6 +451,167 @@ def _tg_send_chat_action(chat_id, action):
                    source="typing", dept="system", kind="external")
 
 
+# ═══ Наряд #817 TG-RICH-1: Rich Messages + sendRichMessageDraft (Bot API 10.1–10.3) ══
+# Rich-слой живёт ТОЛЬКО в python: mlog-шлюз /tg-api (#784 ст.4) НЕ расширяется
+# (sendRichMessageDraft не входит в белый список — mlog-отправки остаются на
+# старом контракте; draft-механика — атрибут LLM-стриминга proxy, а не
+# департаментский шаблон). Фолбэк обязателен (DoD #817): старый клиент без
+# rich-поддержки получает прежний путь — sendChatAction + HTML-сообщение,
+# деградация без потерь.
+_RICH_DRAFT_INTERVAL = float(os.environ.get("TG_RICH_DRAFT_INTERVAL", "5"))
+_RICH_UNSUPPORTED_MARKERS = ("method not found", "method not supported",
+                             "not supported", "unknown method")
+
+# [chat_id] = {"stop": threading.Event} — активные draft-лупы; гасятся по
+# MessageGenerationStopped (Bot API 10.3, кнопка Стоп у владельца).
+_active_rich_drafts = {}
+_rich_drafts_lock = threading.Lock()
+
+
+def _tg_send_rich_draft(chat_id, text, done=False):
+    """sendRichMessageDraft (10.1): частичный ответ-черновик в чат.
+
+    Возврат (sent, supported):
+      sent      — Telegram принял draft (ok=true);
+      supported — метод доступен клиенту. False = старый клиент → вызывающий
+                  ОБЯЗАН фолбэкнуться на sendChatAction + HTML (DoD #817).
+    Сеть/таймаут/не-JSON — supported=True (исход неизвестен, луп повторит):
+    слепой отказ метода не доказан. #567: в лог — без URL с токеном."""
+    if not TELEGRAM_BOT_TOKEN:
+        return False, True
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendRichMessageDraft"
+    payload = {"chat_id": chat_id, "text": text or ""}
+    if done:
+        payload["done"] = True
+    resp = None
+    try:
+        resp = http_requests.post(url, json=payload, timeout=10)
+    except Exception:  # noqa: BLE001 — без {e}: URL содержит токен (#567)
+        return False, True
+    if resp.status_code == 404:
+        return False, False
+    try:
+        data = resp.json()
+    except Exception:  # noqa: BLE001
+        return False, True
+    if not data.get("ok"):
+        desc = str(data.get("description", "")).lower()
+        if resp.status_code == 400 and any(m in desc for m in _RICH_UNSUPPORTED_MARKERS):
+            return False, False
+        return False, True
+    return True, True
+
+
+def _send_rich_draft_loop(chat_id, initial_text, interval=None):
+    """Стриминг-луп черновика (пилот — Yana, #817 D2): первый draft сразу,
+    далее каждые RICH_DRAFT_INTERVAL сек — нарастающий прогресс, до стопа.
+
+    Возврат: stop-event (луп жив) или None — sendRichMessageDraft не
+    поддержан (старый клиент) → вызывающий фолбэкается на
+    _send_chat_action_loop (FO-013, без потерь)."""
+    interval = interval or _RICH_DRAFT_INTERVAL
+    _sent, supported = _tg_send_rich_draft(chat_id, initial_text)
+    if not supported:
+        return None
+    stop = threading.Event()
+
+    def _loop():
+        n = 0
+        while not stop.is_set():
+            stop.wait(interval)
+            if stop.is_set():
+                break
+            n += 1
+            _tg_send_rich_draft(chat_id, f"{initial_text} …{n * int(interval)} c")
+        with _rich_drafts_lock:
+            if _active_rich_drafts.get(str(chat_id), {}).get("stop") is stop:
+                _active_rich_drafts.pop(str(chat_id), None)
+
+    with _rich_drafts_lock:
+        _active_rich_drafts[str(chat_id)] = {"stop": stop}
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+    return stop
+
+
+def _rich_draft_finalize(chat_id, stop):
+    """Финализация черновика после готовности LLM-ответа: done-draft (10.1,
+    Telegram гасит индикатор генерации) + стоп лупа. Вызывающий — /ask;
+    не критично: сбой финализации не рвёт доставку финального сообщения."""
+    if stop is None:
+        return
+    try:
+        _tg_send_rich_draft(chat_id, "Готово.", done=True)
+    except Exception:  # noqa: BLE001
+        pass
+    stop.set()
+
+
+def stop_rich_drafts(chat_id):
+    """MessageGenerationStopped (10.3): погасить активные draft-лупы чата.
+    Возврат: число остановленных лупов (гасятся и при done-финализации)."""
+    entry = None
+    with _rich_drafts_lock:
+        entry = _active_rich_drafts.pop(str(chat_id), None)
+    if entry is not None:
+        entry["stop"].set()
+        return 1
+    return 0
+
+
+def _rich_blocks_payload(blocks):
+    """Контракт rich-блоков (задача 3 наряда, честный объём пилота):
+    text / details (collapsible) / quote. Таблицы/математика/слайдшоу —
+    вне пилота (раскатка по решению владельца после Yana). Неизвестный тип
+    блока — громкий ValueError: безмолвные отсечения запрещены (дух FO-007)."""
+    out = []
+    for b in blocks or []:
+        btype = str(b.get("type", ""))
+        text = str(b.get("text", ""))
+        if btype == "text":
+            out.append({"type": "text", "text": text})
+        elif btype == "details":
+            out.append({"type": "details", "title": str(b.get("title", "")),
+                        "text": text})
+        elif btype == "quote":
+            out.append({"type": "quote", "text": text,
+                        "collapsible": bool(b.get("collapsible", True))})
+        else:
+            raise ValueError(f"unknown rich block type: {btype}")
+    if not out:
+        raise ValueError("rich blocks payload is empty")
+    return out
+
+
+def send_rich_message(chat_id, blocks, fallback_text=None, dept=None):
+    """sendRichMessage (10.1): сообщение из rich-блоков. Фолбэк без потерь:
+    rich недоступен клиенту → HTML-сообщение _tg_send_formatted (текст из
+    fallback_text или склейка text-блоков). Возврат: message_id или None."""
+    payload_blocks = _rich_blocks_payload(blocks)
+    plain = fallback_text
+    if plain is None:
+        plain = "\n\n".join(b["text"] for b in payload_blocks
+                            if b.get("type") in ("text", "details"))
+    if not TELEGRAM_BOT_TOKEN:
+        return _tg_send_formatted(chat_id, plain, dept=dept)
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendRichMessage"
+    try:
+        resp = http_requests.post(url, json={"chat_id": chat_id,
+                                             "blocks": payload_blocks}, timeout=15)
+        data = resp.json()
+        if data.get("ok"):
+            return (data.get("result") or {}).get("message_id")
+        desc = str(data.get("description", "")).lower()
+        if resp.status_code == 404 or (resp.status_code == 400
+                                       and any(m in desc for m in _RICH_UNSUPPORTED_MARKERS)):
+            log.warning("sendRichMessage unsupported for chat=%s, falling back to HTML", chat_id)
+        else:
+            log.warning("sendRichMessage not ok for chat=%s, falling back to HTML", chat_id)
+    except Exception:  # noqa: BLE001 — без {e}: URL содержит токен (#567)
+        log.warning("sendRichMessage network fail, falling back to HTML")
+    return _tg_send_formatted(chat_id, plain, dept=dept)
+
+
 # ═══ FO-013: промежуточные статусы и кусочная отправка (issue #73) ══════════
 _TG_STATUS_MIN_INTERVAL = 10.0   # анти-спам: статус-сообщение не чаще, сек
 _status_last = {}

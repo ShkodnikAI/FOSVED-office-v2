@@ -45,6 +45,7 @@ from proxy.telegram import (
     _tg_send_message, _tg_send_voice, _tg_send_report_with_button,
     _tg_get_file, _tg_download_file, _tg_send_photo, _tg_send_document,
     _safe_filename_part, _send_chat_action_loop, _tg_send_chat_action,
+    _send_rich_draft_loop, _rich_draft_finalize,
 )
 from proxy.reports import (
     html_lib_escape, strip_html_for_archive, _html_base, _dept_header,
@@ -204,14 +205,33 @@ def ask():
 
     # FO-013 фаза 1: жизнь в чате в первые 2 секунды — typing сразу после
     # приёма задачи + статус маршрутизации (анти-спам внутри tg_status).
+    # #817 TG-RICH-1 (пилот Yana, D2): вместо typing-обхода — стриминг-черновик
+    # sendRichMessageDraft (Bot API 10.1). Старый клиент (метод недоступен) —
+    # фолбэк на sendChatAction без потерь (DoD). Остальные департаменты —
+    # прежний FO-013-путь (раскатка rich — по итогам пилота Yana).
     chat_id = d.get("chat_id") or d.get("user_id") or ""
     stop_typing = None
+    stop_rich = None
     if chat_id:
-        try:
-            stop_typing = _send_chat_action_loop(str(chat_id))
-        except Exception as e:
-            _log_error(f"typing loop start failed: {e}", source="ask", kind="external")
-        tg_status(chat_id, f"Маршрутизирую в {DEPT_NAMES.get(dept, dept)}…", dept=dept)
+        route_text = f"Маршрутизирую в {DEPT_NAMES.get(dept, dept)}…"
+        if dept == "yana":
+            try:
+                stop_rich = _send_rich_draft_loop(str(chat_id), route_text)
+            except Exception as e:  # noqa: BLE001 — rich-слой не рвёт /ask
+                _log_error(f"rich draft loop start failed: {type(e).__name__}",
+                           source="ask", kind="external")
+                stop_rich = None
+            if stop_rich is None:
+                try:
+                    stop_typing = _send_chat_action_loop(str(chat_id))
+                except Exception as e:
+                    _log_error(f"typing loop start failed: {e}", source="ask", kind="external")
+        else:
+            try:
+                stop_typing = _send_chat_action_loop(str(chat_id))
+            except Exception as e:
+                _log_error(f"typing loop start failed: {e}", source="ask", kind="external")
+        tg_status(chat_id, route_text, dept=dept)
 
     try:
         # FO-016: chat_id пробрасывается — компакция пишет запись-заготовку
@@ -220,6 +240,10 @@ def ask():
     finally:
         if stop_typing is not None:
             stop_typing.set()
+        if stop_rich is not None:
+            # #817: гасим индикатор генерации ДО доставки финала (финальное
+            # сообщение уходит вызывающим — mlog /tg-send / SendReport)
+            _rich_draft_finalize(str(chat_id), stop_rich)
     if dept == "osp" and "reply" in result:
         import re as _re
         from datetime import datetime as _dt

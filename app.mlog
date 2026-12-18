@@ -2998,6 +2998,24 @@ pattern WebhookBody() -> String {
         return respond("200 ok")
       }
     }
+
+    // #817 TG-RICH-1: MessageGenerationStopped (Bot API 10.3, событие
+    // остановки генерации пользователем). У этого типа update поля
+    // message.from может не быть — ветка ДО owner-check, критерий — чат
+    // владельца. Действия в proxy (loopback :4000, единая точка): стоп
+    // rich-draft-лупов (sendRichMessageDraft-пилот Yana) + отмена активных
+    // fan-out групп chain_parallel (судья не стартует — бюджет синтеза
+    // не дожигается). Не-владельческий чат — молча ok (webhook не 4xx-ит).
+    let mgs_chat = redact(to_string(json_get(data, "message_generation_stopped.chat.id", "")), "all")
+    if mgs_chat != "" then {
+      if redact(mgs_chat, "hash_only") == redact(owner_id, "hash_only") then {
+        let _ = AuditLog("generation_stopped", "system", "owner stopped generation in chat")
+        let gbody = json_encode({chat_id: mgs_chat})
+        let _ = TryVal(try http_post("http://127.0.0.1:4000/generation/stopped", redact(gbody, "all"), "application/json", 30.0))
+      }
+      return respond("200 ok")
+    }
+
     // Owner check — ignore non-owner
     if redact(user_id, "hash_only") != redact(owner_id, "hash_only") then { return respond("200 ok") }
 
