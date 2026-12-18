@@ -29,6 +29,7 @@ debate: 2 департамента, ≤2 раунда: раунд 1 — неза
     в Mini App-графиках FO-011).
 """
 import os
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -48,6 +49,45 @@ MAX_DEBATE_DEPTS = 2
 MAX_DEBATE_ROUNDS = 2
 
 _pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="chain-fanout")
+
+
+# ── #817 TG-RICH-1: отмена активных fan-out групп по MessageGenerationStopped ──
+# (Bot API 10.3: владелец нажал Стоп на генерации в чате). Registry:
+# group_id → {chat_id, cancelled}. Отмена ПОМЕЧАЕТ группу — шаги в полёте
+# досиживают (ThreadPoolExecutor шаги не прерываются грубо), но судья не
+# стартует, ответы отбрасываются, mlog получает {"status": "cancelled"} —
+# бюджет синтеза не дожигается (границы наряда: chain_parallel не ломаем,
+# отменяются только самозаведшиеся продолжения после стопа владельца).
+_fanout_groups = {}
+_fanout_lock = threading.Lock()
+
+
+def _register_group(group_id, chat_id):
+    with _fanout_lock:
+        _fanout_groups[group_id] = {"chat_id": str(chat_id), "cancelled": False}
+
+
+def _unregister_group(group_id):
+    with _fanout_lock:
+        _fanout_groups.pop(group_id, None)
+
+
+def _group_cancelled(group_id):
+    with _fanout_lock:
+        g = _fanout_groups.get(group_id)
+        return bool(g and g["cancelled"])
+
+
+def _cancel_groups_for_chat(chat_id):
+    """MessageGenerationStopped: пометить активные группы чата отменёнными.
+    Возврат: число помеченных (живые проверки — юнит-гварды #817)."""
+    n = 0
+    with _fanout_lock:
+        for g in _fanout_groups.values():
+            if g["chat_id"] == str(chat_id) and not g["cancelled"]:
+                g["cancelled"] = True
+                n += 1
+    return n
 
 
 def _invoke_step(dept, query, chat_id, group_id, round_no=1, peer_context=None):
@@ -166,46 +206,86 @@ def chain_fanout():
             return jsonify({"status": "error", "message": "нужно минимум 2 департамента (для одиночного используйте /chain sequential)"}), 400
 
         group_id = uuid.uuid4().hex
+        _register_group(group_id, chat_id)
         _audit_step(group_id, "chain_fanout_start", {"mode": mode, "depts": depts})
+        try:
+            failed = []
+            final_answers = {}
+            if mode == "parallel":
+                answers, failed = _fanout_once(depts, query, chat_id, group_id)
+                if _group_cancelled(group_id):
+                    # #817: владелец остановил генерацию — судья не стартует
+                    _audit_step(group_id, "chain_fanout_cancelled",
+                                {"mode": mode, "depts": depts})
+                    return jsonify({"status": "cancelled", "group_id": group_id,
+                                    "message": "генерация остановлена владельцем (MessageGenerationStopped)"})
+                if not answers:
+                    return jsonify({"status": "error",
+                                    "message": "все департаменты не ответили", "group_id": group_id}), 502
+                final_answers = answers
+                judge_text = _judge(query, answers, failed, group_id, "parallel")
+                final = _format_final("parallel", group_id, judge_text, answers, failed, depts)
+            else:
+                # debate: раунд 1 — независимо
+                a1, f1 = _fanout_once(depts, query, chat_id, group_id, round_no=1)
+                if _group_cancelled(group_id):
+                    _audit_step(group_id, "chain_fanout_cancelled",
+                                {"mode": mode, "depts": depts, "round": 1})
+                    return jsonify({"status": "cancelled", "group_id": group_id,
+                                    "message": "генерация остановлена владельцем (MessageGenerationStopped)"})
+                # раунд 2 — каждый видит ответ другого (≤ MAX_DEBATE_ROUNDS enforced)
+                peer_for = {}
+                for d in depts:
+                    peer = next((o for o in depts if o != d), None)
+                    peer_for[d] = f"Ответ коллеги ({peer}):\n{a1.get(peer, '(коллега не ответил)')}" if peer else None
+                a2, f2 = _fanout_once(depts, query, chat_id, group_id,
+                                      round_no=2, peer_for=peer_for)
+                if _group_cancelled(group_id):
+                    _audit_step(group_id, "chain_fanout_cancelled",
+                                {"mode": mode, "depts": depts, "round": 2})
+                    return jsonify({"status": "cancelled", "group_id": group_id,
+                                    "message": "генерация остановлена владельцем (MessageGenerationStopped)"})
+                failed = list(set(f1) | set(f2))
+                # не ответивший во 2-м раунде — берём его ответ 1-го раунда
+                for d in depts:
+                    if d in a1:
+                        a2.setdefault(d, a1[d] + "\n(поправки во 2-м раунде не дал)")
+                if not a2:
+                    return jsonify({"status": "error",
+                                    "message": "оба департамента не ответили", "group_id": group_id}), 502
+                final_answers = a2
+                judge_text = _judge(query, a2, failed, group_id, "debate",
+                                    discrepancies=True)
+                final = _format_final("debate", group_id, judge_text, a2, failed, depts)
 
-        failed = []
-        final_answers = {}
-        if mode == "parallel":
-            answers, failed = _fanout_once(depts, query, chat_id, group_id)
-            if not answers:
-                return jsonify({"status": "error",
-                                "message": "все департаменты не ответили", "group_id": group_id}), 502
-            final_answers = answers
-            judge_text = _judge(query, answers, failed, group_id, "parallel")
-            final = _format_final("parallel", group_id, judge_text, answers, failed, depts)
-        else:
-            # debate: раунд 1 — независимо
-            a1, f1 = _fanout_once(depts, query, chat_id, group_id, round_no=1)
-            # раунд 2 — каждый видит ответ другого (≤ MAX_DEBATE_ROUNDS enforced)
-            peer_for = {}
-            for d in depts:
-                peer = next((o for o in depts if o != d), None)
-                peer_for[d] = f"Ответ коллеги ({peer}):\n{a1.get(peer, '(коллега не ответил)')}" if peer else None
-            a2, f2 = _fanout_once(depts, query, chat_id, group_id,
-                                  round_no=2, peer_for=peer_for)
-            failed = list(set(f1) | set(f2))
-            # не ответивший во 2-м раунде — берём его ответ 1-го раунда
-            for d in depts:
-                if d in a1:
-                    a2.setdefault(d, a1[d] + "\n(поправки во 2-м раунде не дал)")
-            if not a2:
-                return jsonify({"status": "error",
-                                "message": "оба департамента не ответили", "group_id": group_id}), 502
-            final_answers = a2
-            judge_text = _judge(query, a2, failed, group_id, "debate",
-                                discrepancies=True)
-            final = _format_final("debate", group_id, judge_text, a2, failed, depts)
-
-        return jsonify({"status": "ok", "group_id": group_id,
-                        "answers": [{"dept": d, "answer": t}
-                                    for d, t in final_answers.items()],
-                        "failed": failed, "judge": final})
+            return jsonify({"status": "ok", "group_id": group_id,
+                            "answers": [{"dept": d, "answer": t}
+                                        for d, t in final_answers.items()],
+                            "failed": failed, "judge": final})
+        finally:
+            _unregister_group(group_id)
     except Exception as e:
         _log_error(f"chain fanout failed: {e}", source="chain", dept="chain",
                    kind="chain_fanout")
         return jsonify({"status": "error", "message": str(e)[:300]}), 500
+
+
+@app.post("/generation/stopped")
+def generation_stopped():
+    """#817 TG-RICH-1: MessageGenerationStopped (Bot API 10.3) — владелец
+    остановил генерацию (кнопка Стоп в черновике). Действия: стоп
+    rich-draft-лупов чата + отмена активных fan-out групп (судья не
+    стартует, бюджет синтеза не дожигается). Вызывает mlog-ветка
+    WebhookBody (app.mlog) по loopback :4000."""
+    from proxy.telegram import stop_rich_drafts
+    data = request.get_json(force=True, silent=True) or {}
+    chat_id = str(data.get("chat_id", ""))
+    if not chat_id:
+        return jsonify({"status": "error", "message": "chat_id пуст"}), 400
+    drafts = stop_rich_drafts(chat_id)
+    cancelled = _cancel_groups_for_chat(chat_id)
+    _log_audit("generation_stopped",
+               {"chat_id": chat_id, "drafts_stopped": drafts,
+                "fanouts_cancelled": cancelled}, dept="chain")
+    return jsonify({"status": "ok", "chat_id": chat_id,
+                    "drafts_stopped": drafts, "fanouts_cancelled": cancelled})
