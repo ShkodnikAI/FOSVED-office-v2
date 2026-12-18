@@ -48,17 +48,17 @@
 | Метрика | Значение |
 |---|---|
 | Файлов в поверхности | 36 |
-| Паттернов (вхождений) | 1432 |
-| Уникальных имён паттернов | 1348 |
+| Паттернов (вхождений) | 1435 |
+| Уникальных имён паттернов | 1351 |
 | Конфиг-блоков верхнего уровня с env | 6 |
 | Паттернов-источников всего | 210|
 | env/env_or-читатели (имена) | 29|
 | Возврат вывода LLM (call_llm) | 177|
 | Читатели ввода запроса (json_body/query_param) | 3|
-| Паттернов-стоков (уникальных имён) | 98|
+| Паттернов-стоков (уникальных имён) | 100|
 | HTTP-маршрутов serve | 74|
-| Транзитивных потоков источник→сток | 297|
-| Прямых рёбер «источник→сток» | 94 |
+| Транзитивных потоков источник→сток | 298|
+| Прямых рёбер «источник→сток» | 95 |
 | Швов — источников, чьё значение достигает стока в ДРУГОМ теле | 183 |
 | Интра-процедурных потоков (источник и сток в одном теле — видит аудит сегодня) | 16 |
 
@@ -90,19 +90,19 @@
 | `AvKey` | dept/utils.mlog:418 | `ALPHAVANTAGE_API_KEY` | env_or |
 | `BridgeCreate` | dept/forge_create_bridge.mlog:21 | `FNP_CUSTOMER`, `FNP_GOAL`, `FNP_NAME`, `FNP_SLUG`, `FNP_TYPE` | env |
 | `DeliverDueReminders` | dogfood_staging.mlog:2306 | `OWNER_TELEGRAM_ID` | env |
-| `DeliverDueReminders` |  dogfood_staging.mlog:2306  | `OWNER_TELEGRAM_ID` | env |
-| `ForgeCheckPipeline` | dept/forge.mlog:882 | `FORGE_RUN_ENABLED` | env |
-| `ForgeCreateRepo` | dept/forge.mlog:121 | `FORGE_GITHUB_OWNER` | env |
+| `DeliverDueReminders` | dept/yana.mlog:671 | `OWNER_TELEGRAM_ID` | env |
+| `ForgeCheckPipeline` | dept/forge.mlog:888 | `FORGE_RUN_ENABLED` | env |
+| `ForgeCreateRepo` | dept/forge.mlog:125 | `FORGE_GITHUB_OWNER` | env |
 | `ForgeReposDir` | dept/forge.mlog:18 | `FORGE_REPOS_DIR` | env |
-| `LZDailyDigest` | dept/lz.mlog:1353 | `OWNER_TELEGRAM_ID` | env |
-| `LZProvRecord` | dept/lz.mlog:697 | `METALOGOS_LLM_MODEL`, `METALOGOS_LLM_PROVIDER` | env_or |
-| `NightLzPhase` | app.mlog:1827 | `OWNER_TELEGRAM_ID` | env |
+| `LZDailyDigest` | dept/lz.mlog:1356 | `OWNER_TELEGRAM_ID` | env |
+| `LZProvRecord` | dept/lz.mlog:700 | `METALOGOS_LLM_MODEL`, `METALOGOS_LLM_PROVIDER` | env_or |
+| `NightLzPhase` | app.mlog:1912 | `OWNER_TELEGRAM_ID` | env |
 | `OnlinerWarmSlot` | dept/scheduler.mlog:491 | `SHOP_ENABLED` | env |
 | `OutboxFlush` | dept/scheduler.mlog:598 | `OWNER_TELEGRAM_ID` | env |
 | `OwnerTelegramId` | dept/utils.mlog:540 | `OWNER_TELEGRAM_ID` | env |
 | `RenderUrl` | dept/utils.mlog:536 | `RENDER_URL` | env_or |
-| `ReposAccessToken` | app.mlog:2135 | `CRON_SECRET` | env |
-| `RequireInternalAuth` | app.mlog:857 | `INTERNAL_API_TOKEN` | env_or |
+| `ReposAccessToken` | app.mlog:2272 | `CRON_SECRET` | env |
+| `RequireInternalAuth` | app.mlog:940 | `INTERNAL_API_TOKEN` | env_or |
 | `RequireInternalAuth` | dogfood_staging.mlog:624 | `INTERNAL_API_TOKEN` | env_or |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | `TELEGRAM_BOT_TOKEN` | env |
 | `SendTelegramReply` | dogfood_staging.mlog:454 | `TELEGRAM_BOT_TOKEN` | env |
@@ -113,9 +113,9 @@
 | `TavilyDailyBudget` | dept/utils.mlog:434 | `OSP_TAVILY_DAILY_BUDGET` | env_or |
 | `TavilyKey` | dept/utils.mlog:409 | `TAVILY_API_KEY` | env_or |
 | `TgToken` | dept/utils.mlog:402 | `TELEGRAM_BOT_TOKEN` | env |
-| `WebhookBody` | app.mlog:2922 | `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
-| `_RunInScratch` | dept/forge.mlog:1082 | `METALOGOS_EXEC_TIMEOUT_SECS` | env |
-| `_RunMemLimitKB` | dept/forge.mlog:985 | `FORGE_RUN_VLIMIT_KB` | env |
+| `WebhookBody` | app.mlog:3059 | `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
+| `_RunInScratch` | dept/forge.mlog:1092 | `METALOGOS_EXEC_TIMEOUT_SECS` | env |
+| `_RunMemLimitKB` | dept/forge.mlog:992 | `FORGE_RUN_VLIMIT_KB` | env |
 
 ### 2.2 Паттерны-источники: вывод LLM — call_llm (177)
 
@@ -129,7 +129,7 @@
 | `ReposTaskPage` | app.mlog:2852 | query_param |
 | `WebhookBody` | app.mlog:2922 | json_body |
 
-### 2.4 Паттерны-стоки (98 уникальных имён)
+### 2.4 Паттерны-стоки (100 уникальных имён)
 
 | Паттерн | Файл:строка | Стоки |
 |---|---|---|
@@ -142,92 +142,93 @@
 | `AdminReplySlot` | dept/scheduler.mlog:436 | http_post |
 | `AdminScan` | dept/admin.mlog:760 | http_get |
 | `AdminTour` | dept/admin.mlog:771 | http_get |
-| `AttachRatingRow` | dept/miniapp.mlog:168 | http_post |
+| `AttachRatingRow` | dept/miniapp.mlog:169 | http_post |
 | `BuildContext` | dogfood_staging.mlog:1025 | http_post |
 | `BuildContext` | dept/context.mlog:9 | http_post |
-| `BuildOSPContext` | dept/osp.mlog:778 | http_post |
-| `CallLLMProxy` | app.mlog:740 | http_post |
+| `BuildOSPContext` | dept/osp.mlog:782 | http_post |
+| `CallLLMProxy` | app.mlog:823 | http_post |
 | `CallLLMProxy` | dogfood_staging.mlog:541 | http_post |
-| `CallLLMResilient` | app.mlog:931 | http_post |
+| `CallLLMResilient` | app.mlog:1014 | http_post |
 | `CallLLMResilient` | dogfood_staging.mlog:692 | http_post |
 | `CollectNewsSlot` | dept/scheduler.mlog:470 | http_get |
 | `CreateDefect` | dept/qa.mlog:396 | send_message |
-| `DetectDepartment` | app.mlog:1701 | http_post |
+| `DetectDepartment` | app.mlog:1786 | http_post |
 | `DetectDepartment` | dogfood_staging.mlog:1746 | http_post |
-| `DiagBridgesCheck` | app.mlog:1796 | http_get, http_post |
-| `ExpertGenerateChart` | dept/expert.mlog:642 | http_post |
-| `ForgeCreateRepo` | dept/forge.mlog:121 | http_post |
-| `ForgeGateSend` | dept/forge.mlog:1401 | http_post |
-| `ForgeRollback` | dept/forge.mlog:332 | exec |
+| `DiagBridgesCheck` | app.mlog:1881 | http_get, http_post |
+| `ExpertGenerateChart` | dept/expert.mlog:649 | http_post |
+| `ForgeCreateRepo` | dept/forge.mlog:125 | http_post |
+| `ForgeGateSend` | dept/forge.mlog:1411 | http_post |
+| `ForgeRollback` | dept/forge.mlog:338 | exec |
 | `ForgeRunScript` | dept/forge.mlog:59 | exec, write_file |
-| `ForgeWriteFiles` | dept/forge.mlog:248 | exec, write_file |
+| `ForgeWriteFiles` | dept/forge.mlog:252 | exec, write_file |
 | `GenerateAnalysisCardEx` | dept/visual.mlog:315 | http_post |
 | `GetOwnerProfile` | dogfood_staging.mlog:1145 | http_post |
-| `GetOwnerProfile` | dept/context.mlog:129 | http_post |
+| `GetOwnerProfile` | dept/context.mlog:132 | http_post |
 | `GoldenEvalsSlot` | dept/scheduler.mlog:502 | http_post |
-| `HandleDesignImage` | app.mlog:1237 | http_post |
+| `HandleDesignImage` | app.mlog:1320 | http_post |
 | `HandleDesignImage` | dogfood_staging.mlog:1003 | http_post |
 | `HandleLZ` | dept/lz.mlog:220 | http_post |
-| `HandleMiniAppAction` | dept/miniapp.mlog:324 | send_message |
+| `HandleMiniAppAction` | dept/miniapp.mlog:329 | send_message |
 | `IndicatorRemindersSlot` | dept/scheduler.mlog:510 | http_post |
-| `KKStructuralFetch` | dept/kk_training.mlog:390 | http_get |
-| `LZDailyDigest` | dept/lz.mlog:1353 | http_post |
-| `LZFactpack` | dept/lz.mlog:1041 | http_post |
-| `LZFreshnessBlock` | dept/lz.mlog:469 | http_post |
+| `KKStructuralFetch` | dept/kk_training.mlog:398 | http_get |
+| `LZDailyDigest` | dept/lz.mlog:1356 | http_post |
+| `LZFactpack` | dept/lz.mlog:1044 | http_post |
+| `LZFreshnessBlock` | dept/lz.mlog:472 | http_post |
 | `LZGateOSPReferral` | dept/lz.mlog:141 | http_post |
-| `LZInflectionDetect` | dept/lz.mlog:900 | http_post |
+| `LZInflectionDetect` | dept/lz.mlog:903 | http_post |
 | `LzDailySlot` | dept/scheduler.mlog:443 | http_post |
 | `MemRecycleSlot` | dept/scheduler.mlog:456 | http_post |
 | `MorningBrief` | dept/scheduler.mlog:132 | http_post |
 | `NaradSendButtons` | dept/narad.mlog:167 | http_post |
-| `NightLzPhase` | app.mlog:1827 | http_post |
-| `NightSlot` | app.mlog:1877 | http_post |
+| `NightLzPhase` | app.mlog:1912 | http_post |
+| `NightSlot` | app.mlog:1989 | http_post |
 | `NightSlot` | dogfood_staging.mlog:122 |  |
-| `NightTickCore` | app.mlog:6237 | respond |
+| `NightTickCore` | app.mlog:6481 | respond |
 | `NightTickSlot` | dept/scheduler.mlog:949 | http_get, http_post |
-| `NotifyDevHotfix` | dept/qa.mlog:1818 | send_message |
-| `OSPBenchFetchSet` | dept/osp.mlog:3127 | http_get |
-| `OSPBenchResolve` | dept/osp.mlog:3452 | http_get |
-| `OSPCalibrationCurve` | dept/osp.mlog:2510 | write_file |
-| `OSPCurveCommand` | dept/osp.mlog:2969 | http_post |
-| `OSPFreshnessData` | dept/osp.mlog:602 | http_post |
-| `OSPTelegramSearch` | dept/osp.mlog:1288 | http_post |
+| `NotifyDevHotfix` | dept/qa.mlog:1837 | send_message |
+| `OSPBenchFetchSet` | dept/osp.mlog:3152 | http_get |
+| `OSPBenchResolve` | dept/osp.mlog:3477 | http_get |
+| `OSPCalibrationCurve` | dept/osp.mlog:2532 | write_file |
+| `OSPCurveCommand` | dept/osp.mlog:2991 | http_post |
+| `OSPFreshnessData` | dept/osp.mlog:606 | http_post |
+| `OSPTelegramSearch` | dept/osp.mlog:1309 | http_post |
 | `OnlinerWarmSlot` | dept/scheduler.mlog:491 | http_post |
 | `PollJobStatus` | dept/scheduler.mlog:897 | http_get |
 | `PublishToArchive` | dept/utils.mlog:158 | http_post |
-| `RecallLearnings` | app.mlog:1458 | http_post |
+| `RecallLearnings` | app.mlog:1541 | http_post |
 | `RecallLearnings` | dogfood_staging.mlog:1542 | http_post |
-| `RecordLearning` | app.mlog:1441 | http_post |
+| `RecordLearning` | app.mlog:1524 | http_post |
 | `RecordLearning` | dogfood_staging.mlog:1531 | http_post |
-| `ReleaseGate` | dept/qa.mlog:1408 | send_message |
+| `ReleaseGate` | dept/qa.mlog:1424 | send_message |
 | `ReminderCheck` | dept/scheduler.mlog:390 | http_post |
 | `RenderCardPdfViaProxy` | dept/visual.mlog:1030 | http_post |
 | `RenderCardPngViaProxy` | dept/visual.mlog:1062 | http_post |
 | `RenderSvgPdfViaProxy` | dept/visual.mlog:1048 | http_post |
-| `ReposTaskPage` | app.mlog:2852 | respond |
-| `ReviewQueueCard` |  dogfood_staging.mlog:504  | http_post |
+| `ReposTaskPage` | app.mlog:2989 | respond |
+| `ReviewQueueCard` | app.mlog:787 | http_post |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | http_post |
 | `RouteAmbiguous` | dept/route_eval.mlog:99 | http_post |
 | `RunDailyCheck` | dept/legal.mlog:741 | send_message |
 | `SaveDialogV2` | app.mlog:638 | http_post |
 | `SaveDialogV2` | dogfood_staging.mlog:447 | http_post |
-| `ScanApiSources` | dept/lz.mlog:1193 | http_post |
-| `ScanGitHub` | dept/lz.mlog:1182 | http_post |
-| `ScanReddit` | dept/lz.mlog:1214 | http_post |
-| `ScanSocial` | dept/lz.mlog:1226 | http_post |
-| `ScanTelegram` | dept/lz.mlog:1237 | http_post |
-| `ScanWeb` | dept/lz.mlog:1172 | http_post |
-| `ScanYouTube` | dept/lz.mlog:1203 | http_post |
+| `ScanApiSources` | dept/lz.mlog:1196 | http_post |
+| `ScanGitHub` | dept/lz.mlog:1185 | http_post |
+| `ScanReddit` | dept/lz.mlog:1217 | http_post |
+| `ScanSocial` | dept/lz.mlog:1229 | http_post |
+| `ScanTelegram` | dept/lz.mlog:1240 | http_post |
+| `ScanWeb` | dept/lz.mlog:1175 | http_post |
+| `ScanYouTube` | dept/lz.mlog:1206 | http_post |
 | `SendAdminButtons` | dept/admin.mlog:153 | http_post |
 | `SendAdminMessage` | dept/admin.mlog:145 | http_post |
-| `SendReport` | dept/miniapp.mlog:208 | http_post |
-| `SendReportMiniAppMessage` | dept/miniapp.mlog:185 | http_post |
-| `SendTelegramReply` |  dogfood_staging.mlog:454  | http_post |
+| `SendReport` | dept/miniapp.mlog:209 | http_post |
+| `SendReportMiniAppMessage` | dept/miniapp.mlog:186 | http_post |
+| `SendTelegramReply` | app.mlog:645 | http_post |
 | `SendTelegramReply` | dogfood_staging.mlog:454 | http_post |
-| `SendTelegramReplyMDV2` |  dogfood_staging.mlog:465  | http_post |
+| `SendTelegramReplyMDV2` | app.mlog:745 | http_post |
 | `SendTelegramReplyMDV2` | dogfood_staging.mlog:465 | http_post |
-| `SendTelegramReplyRatings` | dept/miniapp.mlog:145 | http_post |
-| `SendTyping` |  dogfood_staging.mlog:487  | http_post |
+| `SendTelegramReplyRatings` | dept/miniapp.mlog:146 | http_post |
+| `SendTelegramReplyThread` | app.mlog:667 | http_post |
+| `SendTyping` | app.mlog:771 | http_post |
 | `SendTyping` | dogfood_staging.mlog:487 | http_post |
 | `SendVisualDocument` | dept/visual.mlog:67 | http_post |
 | `SendVisualPhoto` | dept/visual.mlog:80 | http_post |
@@ -235,22 +236,23 @@
 | `ShopTickSlot` | dept/scheduler.mlog:479 | http_post |
 | `SnapshotToTelegramArchive` | dept/dev.mlog:1208 | send_message |
 | `TavilySearch` | dept/utils.mlog:461 | http_post |
-| `UpdateConsensus` | app.mlog:1410 | write_file |
+| `TopicsBootstrap` | app.mlog:697 | http_post |
+| `UpdateConsensus` | app.mlog:1493 | write_file |
 | `UpdateConsensus` | dogfood_staging.mlog:1508 | write_file |
-| `WebhookBody` | app.mlog:2922 | http_get, http_post, respond, send_message, write_file |
+| `WebhookBody` | app.mlog:3059 | http_get, http_post, respond, send_message, write_file |
 | `YanaAutoMemorize` | dogfood_staging.mlog:2156 | http_post |
-| `YanaAutoMemorize` | dept/yana.mlog:511 | http_post |
+| `YanaAutoMemorize` | dept/yana.mlog:516 | http_post |
 | `YanaCheckShop` | dogfood_staging.mlog:2208 | http_post |
-| `YanaCheckShop` | dept/yana.mlog:558 | http_post |
+| `YanaCheckShop` | dept/yana.mlog:563 | http_post |
 | `YanaNewsFreshnessBlock` | dept/yana.mlog:212 | http_post |
 | `YanaNowInfo` | dogfood_staging.mlog:2099 | http_get |
-| `YanaNowInfo` | dept/yana.mlog:451 | http_get |
+| `YanaNowInfo` | dept/yana.mlog:456 | http_get |
 | `YanaRecallMemories` | dogfood_staging.mlog:2121 | http_post |
-| `YanaRecallMemories` | dept/yana.mlog:475 | http_post |
+| `YanaRecallMemories` | dept/yana.mlog:480 | http_post |
 | `YanaWeather` | dogfood_staging.mlog:2113 | http_get |
-| `YanaWeather` | dept/yana.mlog:467 | http_get |
-| `_RunInScratch` | dept/forge.mlog:1082 | write_file |
-| `call_python` | app.mlog:1776 | http_post |
+| `YanaWeather` | dept/yana.mlog:472 | http_get |
+| `_RunInScratch` | dept/forge.mlog:1092 | write_file |
+| `call_python` | app.mlog:1861 | http_post |
 | `call_python` | dogfood_staging.mlog:2455 | http_post |
 
 ### 2.5 Прямые рёбра «источник → сток» (94; redact — эвристика той же строки)

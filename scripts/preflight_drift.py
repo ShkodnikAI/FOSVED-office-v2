@@ -164,13 +164,13 @@ def check_adr():
 
 
 def _fragments(d):
-    """Живые §-фрагменты (как scripts/n717_inventory_scan.py --md)."""
-    import io, contextlib
+    """Живые §-фрагменты (как scripts/n717_inventory_scan.py --md).
+    #818 попутная починка #824: md_fragments(d) ВОЗВРАЩАЕТ markdown, а не
+    печатает — прежний код ловил stdout и всегда получал пустую строку,
+    из-за чего fix-путь («живой фрагмент не вырезан — пропуск») ни разу
+    не выполнял синк (обнаружено при синке инвентаря #818)."""
     mod = _load_scanner()
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        mod.md_fragments(d)
-    return buf.getvalue()
+    return mod.md_fragments(d)
 
 
 def _slice_fragments(frag_text, start, end):

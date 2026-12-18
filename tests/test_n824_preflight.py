@@ -95,3 +95,32 @@ def test_a4_fix_on_clean_repo_is_noop_without_silent_writes():
     assert r.returncode == 0, (r.stdout + r.stderr)[:400]
     assert "синхронизировать нечего" in r.stdout or "нечего" in r.stdout
     assert open(DOC, "rb").read() == before, "fix на чистом репо тронул файл"
+
+
+def test_a5_fix_actually_syncs_s24_on_drift():
+    """#818 попутный регресс-гвард #824: fix-путь ДОЛЖЕН реально заменять
+    §2.1/§2.4 живыми фрагментами. Баг _fragments: md_fragments(d) возвращает
+    markdown, а не печатает — прежний код ловил stdout, всегда получал пустой
+    буфер и молча пропускал синк («живой фрагмент не вырезан»); обнаружено
+    при синке инвентаря наряда #818 (строки SendTelegramReplyThread/
+    TopicsBootstrap не добавлялись)."""
+    bak = DOC + ".bak_n818"
+    shutil.copy(DOC, bak)
+    try:
+        text = open(DOC, encoding="utf-8").read()
+        idx = text.index("### 2.4")
+        tbl_head = text.index("|---|", idx)
+        line_end = text.index("\n", tbl_head) + 1
+        broken = text[:line_end] + "| `ZZZ_GHOST_PATTERN` | `app.mlog`:1 | | да |\n" + text[line_end:]
+        assert broken != text, "проба-призрак не внесена"
+        open(DOC, "w", encoding="utf-8").write(broken)
+        r = _run(DRIFT, "fix")
+        assert r.returncode == 0, (r.stdout + r.stderr)[:400]
+        assert "автосинк применён" in r.stdout, ("fix не выполнил синк — "
+                                                 "живой фрагмент пуст (см. _fragments)")
+        fixed = open(DOC, encoding="utf-8").read()
+        assert "ZZZ_GHOST_PATTERN" not in fixed, "призрак не вычищен fix-ом"
+        assert re.search(r"### 2\.4 Паттерны-стоки \(\d+ уникальных имён\)", fixed), \
+            "живой фрагмент §2.4 не на месте"
+    finally:
+        shutil.move(bak, DOC)

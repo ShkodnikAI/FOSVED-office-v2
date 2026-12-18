@@ -163,6 +163,7 @@ from proxy.core import (
 )
 import proxy.routes_core  # noqa: F401 — регистрация роутов health..extract-document
 import proxy.chain_parallel  # noqa: F401 — FO-026: fan-out/debate плоскость /chain/fanout
+import proxy.topics  # noqa: F401 — #818 TG-TOPICS-1: роут /topics/ensure (createForumTopic 9.4)
 from proxy.telegram import (
     _send_chat_action_loop as _send_chat_action_loop,
     _tg_send_chat_action as _tg_send_chat_action,

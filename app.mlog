@@ -655,6 +655,89 @@ pattern SendTelegramReply(chat_id: String, text: String) -> String {
   return result
 }
 
+
+// ── #818 TG-TOPICS-1: топики департаментов в личном чате (Bot API 9.4/10.4/10.5) ──
+// Сайдбар топиков — точка входа навигации: сообщение в топике диспетчерится
+// профильному департаменту без команды (TopicDispatch, ветка WebhookBody).
+// Маппинг — kv: dept_topic_<dept> = thread_id, topic_dept_<thread_id> = dept,
+// dept_link_<dept> = t.me/<bot>/<thread_id> (глубокие ссылки 10.4). Топики
+// создаёт python /topics/ensure (loopback :4000, createForumTopic 9.4) —
+// токен mlog-слой не пересекает (#784 ст.4, шлюз /tg-api не расширялся).
+
+pattern SendTelegramReplyThread(chat_id: String, text: String, thread_id: String) -> String {
+  // Ответ В ТОПИК: message_thread_id идёт в payload прозрачного шлюза
+  // /tg-api/sendMessage (python пересылает тело как есть — гейт не менялся).
+  // #784 SEC-A ст.2/2б: мойка chat_id/text у источника (числовые id живы)
+  let chat_id = redact(chat_id, "all")
+  let thread_id = redact(thread_id, "all")
+  let body = json_encode({chat_id: to_float(chat_id), text: redact(text, "all"), message_thread_id: to_float(thread_id)})
+  let result = TryVal(try http_post("http://127.0.0.1:4000/tg-api/sendMessage", redact(body, "all"), "application/json"))
+  return result
+}
+
+pattern TopicDispatch(dept: String, query: String, chat_id: String, thread_id: String) -> String {
+  // Сообщение в топике → профильный департамент БЕЗ команды (наряд п.2).
+  // Доставка ответа — прежними каналами (voice + report в основной чат):
+  // границы пилота — вывод ответа прямо в топик потребует thread-параметра
+  // SendReport/SendReportMiniAppMessage (~20 точек вызова), следующий шаг.
+  // Пустой ответ — громкое сообщение В ТОПИК + аудит (форма delegate_empty).
+  let _ = RecordUserMessage(chat_id, dept, query)
+  let _ = AuditLog("topic_routed", dept, "thread=" + thread_id + " query: " + substring(query, 0.0, 100.0))
+  let reply = redact(to_string(TryVal(try HandleDeptQuery(dept, query, chat_id))), "all")
+  if redact(reply, "hash_only") == redact("", "hash_only") or redact(reply, "hash_only") == redact("()", "hash_only") then {
+    let _ = SendTelegramReplyThread(chat_id, "Отдел " + dept + " не ответил: модели недоступны. Повтори позже или /" + dept + " в основном чате.", thread_id)
+    let _ = AuditLog("topic_delegate_empty", dept, "thread=" + thread_id)
+    return "1"
+  }
+  let _ = SendVoiceReply(chat_id, reply, dept)
+  let _ = SendReport(reply, dept, query, "2.0", chat_id)
+  return "1"
+}
+
+pattern TopicsBootstrap(chat_id: String) -> String {
+  // /topics: kv-идемпотентное создание 12 топиков департаментов в личке
+  // владельца (createForumTopic — python /topics/ensure; BotFather-настройка
+  // allows_users_to_create_topics=false держит структуру бот-стороной, наряд
+  // п.3 — вне репо, действие владельца). Сводка — с глубокими ссылками
+  // t.me/<bot>/<thread> (10.4). Идемпотентность: существующий dept_topic_<d>
+  // не пересоздаётся; дубль при обрыве между create и kv_set возможен —
+  // честный объём (state в mlog kv, python без состояния).
+  let depts = ["osp", "lz", "expert", "marketing", "finance", "legal", "dev", "design", "qa", "visual", "engineering", "kavalnya"]
+  let mut summary = ""
+  let mut created = 0.0
+  each d in depts {
+    let mut tid = redact(to_string(kv_get("dept_topic_" + d)), "all")
+    let mut link = redact(to_string(kv_get("dept_link_" + d)), "all")
+    if tid == "" then {
+      let body = json_encode({chat_id: to_float(chat_id), dept: d})
+      let res = to_string(TryVal(try http_post("http://127.0.0.1:4000/topics/ensure", redact(body, "all"), "application/json", 30.0)))
+      let parsed = TryVal(try parse_json(res))
+      let ok = redact(to_string(json_get(parsed, "ok", "")), "all")
+      if ok == "true" then {
+        let new_tid = redact(to_string(json_get(parsed, "thread_id", "")), "all")
+        let new_link = redact(to_string(json_get(parsed, "deep_link", "")), "all")
+        if new_tid != "" then {
+          let _ = kv_set("dept_topic_" + d, new_tid)
+          let _ = kv_set("topic_dept_" + new_tid, d)
+          if new_link != "" then { let _ = kv_set("dept_link_" + d, new_link) }
+          let tid = new_tid
+          let link = new_link
+          let created = created + 1.0
+        }
+      }
+    }
+    let mut line = d + ": "
+    if tid == "" then {
+      let line = line + "не создан (Telegram/Bot API 9.4 недоступен)"
+    } else {
+      if link != "" then { let line = link } else { let line = line + "топик " + tid }
+    }
+    let summary = summary + line + "\n"
+  }
+  let _ = AuditLog("topic_bootstrap", "yana", "created=" + to_string(created) + " chat=" + chat_id)
+  let _ = SendTelegramReply(chat_id, "Топики департаментов (сайдбар — навигация; сообщение в топике уходит профильному отделу без команды):\n\n" + summary)
+  return "ok"
+}
 // Send Telegram reply with MarkdownV2 formatting + fallback to plain text.
 // Escapes text via EscapeMarkdownV2Simple, sends with parse_mode: "MarkdownV2".
 // If Telegram rejects the formatting (ok != true), resends original text without parse_mode.
@@ -3255,6 +3338,25 @@ pattern WebhookBody() -> String {
       }
     }
 
+
+    // #818 TG-TOPICS-1: сообщение в топике департамента диспетчерится сразу
+    // в профильный Handle<Dept> БЕЗ команды (наряд п.2; сайдбар — точка
+    // входа). Команды — приоритет: "/..." в топике идёт прежним командным
+    // путём (legacy-совместимость, наряд п.4 — команды не удаляются).
+    // Незнакомый топик — прежний путь без шума (fail-open: топик мог создать
+    // Telegram-клиент). Групповые чаты — контур GROUP-ROUTER-1 #822, здесь
+    // только личка владельца.
+    let tg_thread_id = redact(to_string(json_get(data, "message.message_thread_id", "")), "all")
+    if tg_thread_id != "" then {
+      if starts_with(trim(text), "/") == false then {
+        let topic_dept = redact(to_string(kv_get("topic_dept_" + tg_thread_id)), "all")
+        if topic_dept != "" then {
+          let _ = TopicDispatch(topic_dept, text, chat_id, tg_thread_id)
+          return respond("200 ok")
+        }
+      }
+    }
+
     // Callback query handler
     // №421: has_field(data,...) — решение на сыром Dict (json_body) гасим
     // строковой проверкой через обёрнутый json_get (probe-проверено)
@@ -5465,6 +5567,14 @@ return respond("200 ok") }
       send_message(chat_id, "CRO-аудит: анализирую конверсионный потенциал...")
       let cro_result = CROAudit(cro_text, chat_id)
       send_message(chat_id, cro_result)
+      return respond("200 ok")
+    }
+
+
+    // ── #818 TG-TOPICS-1: /topics — сайдбар департаментов (создать/обновить) ──
+    if starts_with(text, "/topics") then {
+      let _ = SendTelegramReply(chat_id, "Создаю топики департаментов (Bot API 9.4)…")
+      let _ = TopicsBootstrap(chat_id)
       return respond("200 ok")
     }
 
