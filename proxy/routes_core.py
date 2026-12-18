@@ -19,6 +19,7 @@ from flask import request, jsonify, Response
 
 # #712 MEM-1 (P0) A.1: RSS до/после git-subprocess (учёт памяти, proxy/mem_sampler.py)
 from proxy.mem_sampler import run_tracked
+from proxy import ingress_queue as _ingress_q  # #820 INGRESS-1: UNKNOWN-гвард отправки
 
 from proxy.core import (
     app, log, http_requests,
@@ -722,17 +723,37 @@ def tg_api(method):
         log.warning("[tg-api] TELEGRAM_BOT_TOKEN not set, cannot call %s", method)
         return jsonify({"ok": False, "description": "TELEGRAM_BOT_TOKEN not set"}), 200
     payload = request.get_json(force=True)
+    # ── #820 INGRESS-1: UNKNOWN-гвард отправки ──
+    # Таймаут записи ответа — исход НЕИЗВЕСТЕН (сообщение могло дойти):
+    # фиксируется как UNKNOWN, НЕ FAILED; повтор той же отправки
+    # (method|chat_id|payload_hash) в окне 24 ч блокируется — вслепую
+    # дублировать запрещено. sendChatAction/getFile — вне гварда
+    # (без видимого содержимого, повтор безопасен).
+    phash = _ingress_q.payload_hash(payload)
+    chat_id = str((payload or {}).get("chat_id", ""))
+    if _ingress_q.send_guard_blocked(method, chat_id, phash):
+        _log_error(f"[tg-api] {method} send-guard: предыдущий исход UNKNOWN "
+                   f"(окно 24 ч) — дубликат не отправляется (chat={chat_id})")
+        return jsonify({"ok": False,
+                        "description": "send guard: previous outcome UNKNOWN, "
+                                       "not re-sending blindly (naryad #820)"}), 200
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/{method}"
     try:
         resp = http_requests.post(url, json=payload, timeout=30)
     except Exception as e:
+        _ingress_q.ledger_record(method, chat_id, phash, "UNKNOWN")
         _log_error(f"[tg-api] {method} network error: {e}")
         return jsonify({"ok": False, "description": f"tg-api network error: {e}"}), 200
     try:
-        return jsonify(resp.json()), 200
+        data = resp.json()
     except ValueError:
+        # не-JSON ответ: исход отправки тоже неизвестен — честный UNKNOWN
+        _ingress_q.ledger_record(method, chat_id, phash, "UNKNOWN")
         _log_error(f"[tg-api] {method} non-json response: {resp.status_code}")
         return jsonify({"ok": False, "description": f"tg-api non-json response: {resp.status_code}"}), 200
+    _ingress_q.ledger_record(method, chat_id, phash,
+                             "SENT" if data.get("ok") else "FAILED")
+    return jsonify(data), 200
 
 
 # ── FO-013 фаза 1: промежуточный статус с анти-спамом ──
