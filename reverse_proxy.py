@@ -54,6 +54,93 @@ def _upstream_headers():
     return headers
 
 
+# ── #820 INGRESS-1: долговечная очередь Telegram-ingress ────────────────────
+# Проблема: WebhookBody обрабатывает обновление в памяти; смерть mlog/proxy/
+# LLM посреди обработки теряет сообщение без следа (у Telegram либо уже 200,
+# либо ретрай гасится 90-секундным webhook_dedup). Решение: персистентная
+# файловая очередь в Python-слое — РАНЬШЕ форварда: RECEIVED→PENDING
+# (fsync-запись), потом синхронная доставка в mlog; успех → DONE, сбой →
+# RETRY с экспоненциальным backoff (poller), после лимита → DEAD_LETTER +
+# dead_letter.jsonl (ручной разбор в главном чате). kill -9 посреди
+# PROCESSING: recover_stale() возвращает событие в PENDING — не теряется.
+# Дедуп повторной доставки Telegram — детерминированный event_id
+# (update_id / sha256 payload). Если сама очередь недоступна (диск и т.п.) —
+# честный fallback в прямой форвард: ingress не блокируется, сбой в лог.
+import json as _json
+from proxy import ingress_queue as _iq
+
+_MLOG_WEBHOOK_TIMEOUT = 300
+
+
+def _deliver_webhook(request_data, headers):
+    """Синхронная доставка апдейта в mlog. Возврат (mlog Response-данные,
+    статус) или исключение requests."""
+    resp = requests.request(
+        method="POST",
+        url=MLOG_URL + "/webhook/telegram",
+        headers=headers,
+        data=request_data,
+        timeout=_MLOG_WEBHOOK_TIMEOUT,
+        allow_redirects=False,
+    )
+    return resp
+
+
+def _webhook_with_queue(request_data, headers):
+    """Ingress-путь /webhook/telegram с очередью #820.
+
+    Возврат Flask Response: тело/статус от mlog при живой доставке; при
+    сбое доставки — 200 с честной пометкой queued (событие в очереди,
+    poller доставит; Telegram-ретраи не нужны — дедуп по event_id).
+    """
+    try:
+        eid, is_new, ev = _iq.enqueue(request_data, source="webhook")
+    except Exception as e:  # noqa: BLE001 — очередь недоступна: fallback
+        app.logger.error("ingress queue enqueue failed: %s — plain forward", e)
+        resp = _deliver_webhook(request_data, headers)
+        return Response(resp.content, status=resp.status_code)
+    state = ev.get("state", "PENDING")
+    if is_new or state in ("PENDING", "RETRY"):
+        ev2, err = _iq.mark(eid, "PROCESSING")
+        if err:
+            # кто-то уже взял (гонка poller/потока) — не дублируем доставку
+            return Response("queued (in progress elsewhere)", status=200)
+        try:
+            resp = _deliver_webhook(request_data, headers)
+        except requests.exceptions.RequestException as e:
+            _iq.mark(eid, "RETRY", error=f"mlog unreachable: {e}")
+            app.logger.warning("webhook %s: mlog недоступен — RETRY (%s)", eid, e)
+            return Response("queued for retry (mlog unreachable)", status=200)
+        if 200 <= resp.status_code < 300:
+            _iq.mark(eid, "DONE")
+        else:
+            _iq.mark(eid, "RETRY", error=f"mlog http {resp.status_code}")
+        return Response(resp.content, status=resp.status_code)
+    if state == "DONE":
+        # Ретрай уже обработанного: контракт WH-3 сохранён — доставляем,
+        # финальное слово за 90-секундным webhook_dedup в mlog.
+        resp = _deliver_webhook(request_data, headers)
+        return Response(resp.content, status=resp.status_code)
+    # PROCESSING у другого владельца — честно ждём poller, не дублируем
+    return Response("queued (processing elsewhere)", status=200)
+
+
+def _poller_deliver(payload):
+    """Доставка из poller'а: тот же форвард в mlog. None = успех."""
+    resp = requests.request(
+        method="POST",
+        url=MLOG_URL + "/webhook/telegram",
+        data=_json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if not isinstance(payload, str) else payload.encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        timeout=_MLOG_WEBHOOK_TIMEOUT,
+        allow_redirects=False,
+    )
+    if 200 <= resp.status_code < 300:
+        return None
+    return f"mlog http {resp.status_code}"
+
+
 # ── №423: маскирование секретов в access-логах прокси ──────────────────────
 # Контекст: CRON_SECRET ходит в query string у внешних кронов (cron-job.org),
 # а dev-сервер werkzeug пишет в лог строку запроса ЦЕЛИКОМ — инцидент
@@ -264,6 +351,13 @@ def proxy(path):
     if full_path == "/webhook/":
         full_path = "/webhook/telegram"
 
+    # #820 INGRESS-1: Telegram-апдейт сначала персистентно в очередь
+    # (fsync), затем синхронная доставка в mlog; сбой → RETRY/poller,
+    # сообщение не теряется. Только этот маршрут — границы наряда
+    # (#786 NightSlot/outbox, miniapp/FORGE не тронуты).
+    if full_path == "/webhook/telegram" and request.method == "POST":
+        return _webhook_with_queue(request.get_data(), _upstream_headers())
+
     # FO-039 B.1: живое превью — /preview-live/<slug>/* → 127.0.0.1:<порт>
     # из forge_previews (таблица читается при запросе — кэша нет, свежесть
     # максимальная; требование «кэш не дольше 30 с» удовлетворено консервативно)
@@ -362,6 +456,14 @@ if __name__ == "__main__":
     # ровно ОДНО значение (rightmost — последний хоп от доверенного edge),
     # а mlog принимает XFF только от доверенного пира 127.0.0.1 (№263).
     from waitress import serve
+
+    # #820 INGRESS-1: poller очереди — доставляет RETRY/PENDING-события
+    # (mlog был недоступен) и поднимает события после kill -9 посреди
+    # PROCESSING (recover_stale → PENDING). Один poller на токен —
+    # flock .watch.lock (дубль в другом процессе честно пропускается).
+    _iq.start_poller_thread(
+        _poller_deliver,
+        token=os.environ.get("TELEGRAM_BOT_TOKEN", "") or "default")
 
     logging.getLogger(__name__).info(f"Reverse proxy (waitress) on 0.0.0.0:{PORT}")
     serve(
