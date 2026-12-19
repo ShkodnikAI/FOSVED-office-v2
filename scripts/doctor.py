@@ -26,6 +26,7 @@ import shutil
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -211,7 +212,67 @@ def check_keys():
     return level, lines
 
 
+def check_journal():
+    """#828 RUNJOURNAL-1 (п.6): журнал последнего прогона — диагностика
+    начинается с него: overall прогона, упавшие задачи с причинами,
+    возраст последнего события, calls_without_usage."""
+    # #823: doctor — транспортно-независимый вью; #828: run_journal без
+    # proxy.core-импортов, поднимается без Flask-приложения.
+    from proxy.run_journal import latest_catalog, read_result, read_state, read_usage
+    lines = []
+    level = OK
+    cat = latest_catalog()
+    if cat is None:
+        lines.append("· журнал: каталогов прогонов нет — ночной цикл ещё не писал (ok на свежем стенде)")
+        return level, lines
+    res = read_result(cat)
+    runs = res.get("runs") or []
+    lines.append(f"· журнал: последний прогон {cat}")
+    if not runs:
+        lines.append("⚠ журнал: result.json без прогонов — события писались, срез пуст")
+        return WARN, lines
+    last = runs[-1]
+    overall = last.get("overall", "?")
+    # Постмортем без логов: упавшие задачи с причинами — прямо из result.json
+    failed = [t for t in last.get("tasks", []) if t.get("status") == "failed"]
+    running = [t for t in last.get("tasks", []) if t.get("status") == "running"]
+    for t in failed:
+        lines.append(f"✗ журнал: задача {t.get('task')} failed "
+                     f"(попыток {t.get('attempts', 0)}): {t.get('reason', '?')}")
+    for t in running:
+        lines.append(f"⚠ журнал: задача {t.get('task')} осталась running — прогон оборван?")
+    if overall == "failed":
+        lines.append("✗ журнал: overall=failed — все задачи ночи упали")
+        level = CRIT
+    elif overall in ("partial", "incomplete"):
+        lines.append(f"⚠ журнал: overall={overall} — часть задач ночи не доведена")
+        level = max(level, WARN)
+    else:
+        lines.append(f"· журнал: overall={overall} "
+                     f"({len(last.get('tasks', []))} задач)")
+    # Свежесть: ночь ожидается каждый день (тик 05:00 Минск); после 08:00
+    # Минск вчерашней ночи уже быть должно — старше это «ночи не пишутся».
+    minsk = datetime.now(timezone.utc) + timedelta(hours=3)
+    expected = minsk.strftime("%Y-%m-%d") if minsk.hour >= 8 else \
+        (minsk - timedelta(days=1)).strftime("%Y-%m-%d")
+    if cat < expected:
+        lines.append(f"⚠ журнал: последний прогон {cat} старее ожидаемого {expected} — ночные прогоны не пишутся")
+        level = max(level, WARN)
+    st = read_state(cat)
+    last_ts = st.get("last_event_ts") or 0
+    if last_ts:
+        age_h = (time.time() - last_ts) / 3600
+        lines.append(f"· журнал: последнее событие {age_h:.1f} ч назад")
+    usage = read_usage(cat)
+    totals = usage.get("totals") or {}
+    if totals.get("calls_without_usage"):
+        lines.append(f"· журнал: calls_without_usage={totals['calls_without_usage']} "
+                     f"— provider не отдал usage (токенам не приписано)")
+    return level, lines
+
+
 CHECKS = [
+    ("journal", check_journal),
     ("sqlite", check_sqlite),
     ("disk", check_disk),
     ("queue", check_queue),
