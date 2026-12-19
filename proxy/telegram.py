@@ -333,20 +333,93 @@ def _tg_get_file(file_id):
         log.error("Telegram getFile failed: status=%s desc=%s", code, desc)
     return None
 
+
+def _tg_get_file_info(file_id):
+    """Наряд #823 п.1: file_path + file_size одним вызовом getFile.
+
+    Капа размера применяется ДО скачивания: file_size приходит прямо в
+    ответе getFile (для многих типов заполнен; может отсутствовать —
+    тогда решает streaming-гвард _tg_download_file). Возврат dict
+    {file_path, file_size} или None (тот же класс неудачи, что _tg_get_file).
+    """
+    if not TELEGRAM_BOT_TOKEN:
+        return None
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getFile"
+    resp = None
+    try:
+        resp = http_requests.get(url, params={"file_id": file_id}, timeout=15)
+        resp.raise_for_status()
+        data = resp.json()
+        result = data.get("result") or {}
+        if data.get("ok") and result.get("file_path"):
+            return {"file_path": result["file_path"],
+                    "file_size": result.get("file_size")}
+    except Exception as e:  # noqa: BLE001
+        code, desc = _tg_err_parts(resp, e)
+        log.error("Telegram getFile failed: status=%s desc=%s", code, desc)
+    return None
+
+
 def _tg_download_file(file_path):
-    """Download a file from Telegram Bot API given its file_path."""
+    """Download a file from Telegram Bot API given its file_path.
+
+    Наряд #823 п.1 (media hardening): streaming-скачивание чанками с
+    накопительным потолком media_guard.max_file_bytes(). Content-Length
+    проверяется, если есть, но не считается гарантией (может отсутствовать
+    или врать) — реальный обрыв по сумме прочитанных байт. Превышение →
+    None + audit media_rejected (исход «скачано частично и выброшено»
+    невозможен: чанки не накапливаются в памяти сверх капы).
+    """
     if not TELEGRAM_BOT_TOKEN:
         return None
     url = f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_path}"
     resp = None
     try:
-        resp = http_requests.get(url, timeout=60)
+        from proxy.media_guard import max_file_bytes
+        cap = max_file_bytes()
+        resp = http_requests.get(url, timeout=60, stream=True)
         resp.raise_for_status()
-        return resp.content
+        clen = resp.headers.get("Content-Length")
+        if clen is not None:
+            try:
+                if int(clen) > cap:
+                    _audit_media_rejected(file_path, int(clen),
+                                          f"Content-Length {clen} > капы {cap}")
+                    return None
+            except ValueError:
+                pass  # кривой заголовок — решит накопительный счётчик
+        chunks = []
+        total = 0
+        for chunk in resp.iter_content(chunk_size=64 * 1024):
+            total += len(chunk)
+            if total > cap:
+                _audit_media_rejected(file_path, total,
+                                      f"превышена капа {cap} байт при скачивании")
+                resp.close()
+                return None
+            chunks.append(chunk)
+        return b"".join(chunks)
     except Exception as e:  # noqa: BLE001
         code, desc = _tg_err_parts(resp, e)
         log.error("Telegram file download failed: status=%s desc=%s", code, desc)
     return None
+
+
+def _audit_media_rejected(file_path, size, reason):
+    """Наряд #823: audit media_rejected на транспортном уровне (streaming-гвард).
+
+    Локальный импорт _log_audit (как _query в соседних функциях): избегаем
+    цикла импортов core↔telegram на уровне заголовка. Любая ошибка аудита —
+    только в журнал, решение гварда не меняет.
+    """
+    log.warning("media_rejected: %s bytes=%s reason=%s", file_path[:120], size, reason)
+    try:
+        from proxy.core import _log_audit
+        _log_audit("media_rejected", {"file_path": str(file_path)[:120],
+                                      "bytes": int(size) if size else 0,
+                                      "reason": str(reason)[:200]})
+    except Exception as e:  # noqa: BLE001
+        log.error("media_rejected audit failed: %s", e)
 
 
 def _tg_send_photo(chat_id, photo_path, caption=None, parse_mode=None, reply_markup=None):

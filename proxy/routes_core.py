@@ -43,7 +43,7 @@ from proxy.telegram import (
     tg_status, tg_send_long, tg_split_long,
     _MARKER_EMOJI, _ALL_EMOJI, _escape_mdv2, _tg_send_formatted,
     _tg_send_message, _tg_send_voice, _tg_send_report_with_button,
-    _tg_get_file, _tg_download_file, _tg_send_photo, _tg_send_document,
+    _tg_get_file, _tg_download_file, _tg_get_file_info, _tg_send_photo, _tg_send_document,
     _safe_filename_part, _send_chat_action_loop, _tg_send_chat_action,
     _send_rich_draft_loop, _rich_draft_finalize,
 )
@@ -1007,7 +1007,14 @@ def download_telegram_file():
 
 @app.post("/extract-document")
 def extract_document():
-    """Download a Telegram document and return its plain text."""
+    """Download a Telegram document and return its plain text.
+
+    Наряд #823 п.1: гварды ДО скачивания — капа размера (file_size из
+    getFile) + extension allowlist (media_guard.check_meta); tmp-имя —
+    через media_guard.safe_suffix (санитизация пользовательского file_name).
+    Отказ — audit media_rejected + честный JSON 200 (mlog-контур не
+    рассчитан на 4xx-ветки, прежний контракт ошибок сохранён).
+    """
     d = request.get_json(force=True)
     file_id = d.get("file_id", "")
     file_name = d.get("file_name", "")
@@ -1015,15 +1022,23 @@ def extract_document():
         return jsonify({"status": "error", "message": "file_id is required"}), 400
     tmp = None
     try:
-        file_path = _tg_get_file(file_id)
-        if not file_path:
+        from proxy.media_guard import check_meta, safe_suffix
+        info = _tg_get_file_info(file_id)
+        if not info:
             return jsonify({"status": "error",
                             "message": "не удалось получить файл из Telegram"}), 200
+        ok, reason = check_meta(info.get("file_size"), file_name)
+        if not ok:
+            _log_audit("media_rejected", {"file_name": str(file_name)[:120],
+                                          "file_size": info.get("file_size"),
+                                          "reason": str(reason)[:200]})
+            return jsonify({"status": "error", "message": reason}), 200
+        file_path = info["file_path"]
         blob = _tg_download_file(file_path)
         if not blob:
             return jsonify({"status": "error",
-                            "message": "не удалось скачать файл (возможно, больше 20 МБ)"}), 200
-        suffix = os.path.splitext(file_name or file_path)[1] or ""
+                            "message": "не удалось скачать файл (возможно, превышена капа размера или нет сети)"}), 200
+        suffix = safe_suffix(file_name or file_path)
         tmp = os.path.join("/tmp", f"doc_{int(time.time() * 1000)}{suffix}")
         with open(tmp, "wb") as f:
             f.write(blob)
