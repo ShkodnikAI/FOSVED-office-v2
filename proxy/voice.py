@@ -217,7 +217,9 @@ def _whisper_transcribe(audio_data, filename="audio.ogg"):
     headers = {"Authorization": f"Bearer {api_key}"}
 
     try:
-        resp = http_requests.post(url, headers=headers, files=files, data=data, timeout=60)
+        # #829 п.4: redirect не следует — авторизация не уезжает на другой хост
+        resp = http_requests.post(url, headers=headers, files=files, data=data,
+                                  timeout=60, allow_redirects=False)
         resp.raise_for_status()
         resp_data = resp.json()
         return resp_data.get("text", ""), provider
@@ -231,7 +233,7 @@ def _whisper_transcribe(audio_data, filename="audio.ogg"):
             files = {"file": (filename, bytes(audio_data), "audio/ogg")}
             data = {"model": "whisper-1"}
             headers = {"Authorization": f"Bearer {fallback_key}"}
-            resp = http_requests.post("https://api.openai.com/v1/audio/transcriptions", headers=headers, files=files, data=data, timeout=60)
+            resp = http_requests.post("https://api.openai.com/v1/audio/transcriptions", headers=headers, files=files, data=data, timeout=60, allow_redirects=False)  # #829 п.4
             resp.raise_for_status()
             resp_data = resp.json()
             text = resp_data.get("text", "")

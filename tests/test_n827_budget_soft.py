@@ -320,7 +320,8 @@ def test_static_gate_wired_in_impl():
 def test_ask_route_passes_tools():
     src = (REPO_ROOT / "proxy" / "routes_core.py").read_text(encoding="utf-8")
     assert 'tools = d.get("tools")' in src
-    assert "tools=tools)" in src
+    # #829: /ask прокидывает и tools, и max_tokens (output-cap пинует impl)
+    assert "tools=tools," in src and "max_tokens=d.get(\"max_tokens\")" in src
 
 
 def test_readme_documents_soft_exhaustion():

@@ -93,9 +93,15 @@ class TestQuotaTracker:
         now = 1_000_000.0
         monkeypatch.setattr(res.time, "time", lambda: now)
         q = res.QuotaTracker()
-        until = q.note_rate_limited("groq", "m1", body_text="{}", headers={"Retry-After": "30"}, now=now)
+        # #829 п.5: к Retry-After добавлен джиттер до одного backoff-интервала —
+        # граница [30, 60); детерминированная подача — через параметр jitter
+        until = q.note_rate_limited("groq", "m1", body_text="{}", headers={"Retry-After": "30"}, now=now,
+                                    jitter=lambda: 0.0)
         assert until == now + 30.0
         assert "retry_after" in (q.is_limited("groq", "m1", now=now + 1) or "")
+        # случайный джиттер не выводит за верхнюю границу (base + base)
+        until_j = q.note_rate_limited("groq", "m1j", body_text="{}", headers={"Retry-After": "30"}, now=now)
+        assert now + 30.0 <= until_j <= now + 60.0
 
     def test_retry_info_json(self, monkeypatch):
         now = 2_000_000.0
@@ -103,8 +109,9 @@ class TestQuotaTracker:
         q = res.QuotaTracker()
         body = json.dumps({"error": {"details": [
             {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "26s"}]}})
-        until = q.note_rate_limited("cerebras", "m2", body_text=body, now=now)
-        assert until == now + 26.0
+        until = q.note_rate_limited("cerebras", "m2", body_text=body, now=now,
+                                    jitter=lambda: 0.0)
+        assert until == now + 26.0  # #829: джиттер детерминированно нулевой в тесте
 
     def test_limit_zero_no_free_tier(self, monkeypatch):
         now = 3_000_000.0
@@ -137,7 +144,8 @@ class TestQuotaTracker:
         now = [4_000_000.0]
         monkeypatch.setattr(res.time, "time", lambda: now[0])
         q = res.QuotaTracker()
-        q.note_rate_limited("zai", "m6", body_text="{}", headers={"Retry-After": "5"}, now=now[0])
+        q.note_rate_limited("zai", "m6", body_text="{}", headers={"Retry-After": "5"}, now=now[0],
+                            jitter=lambda: 0.0)  # #829: без джиттера — ровно 5 с
         assert q.is_limited("zai", "m6") is not None
         now[0] += 6
         assert q.is_limited("zai", "m6") is None
@@ -146,7 +154,8 @@ class TestQuotaTracker:
         now = 5_000_000.0
         monkeypatch.setattr(res.time, "time", lambda: now)
         res._quota.note_rate_limited("groq", "openai/gpt-oss-20b",
-                                     body_text="{}", headers={"Retry-After": "60"}, now=now)
+                                     body_text="{}", headers={"Retry-After": "60"}, now=now,
+                                     jitter=lambda: 0.0)  # #829: без джиттера — ровно 60 с
         reason = res.provider_skipped("groq", "openai/gpt-oss-20b", now=now + 1)
         assert reason and "retry_after" in reason
         # /health-снимок до истечения кулдауна
@@ -201,7 +210,7 @@ class TestRedactUpstream:
         """Payload с секретом не уходит к провайдеру: ни поле, ни вставка в текст."""
         captured = {}
 
-        def fake_post(url, headers=None, json=None, timeout=None):
+        def fake_post(url, headers=None, json=None, timeout=None, **kw):  # #829: allow_redirects
             captured["json"] = json
             return _FakeResp(200)
 
@@ -256,7 +265,7 @@ class TestRedactUpstream:
 
 class TestEmptyReply:
     def test_empty_reply_is_failure(self, monkeypatch):
-        def fake_post(url, headers=None, json=None, timeout=None):
+        def fake_post(url, headers=None, json=None, timeout=None, **kw):  # #829: allow_redirects
             return _FakeResp(200, body={"choices": [{"message": {"content": ""}}], "usage": {}})
 
         monkeypatch.setattr("proxy.providers.http_requests.post", fake_post)

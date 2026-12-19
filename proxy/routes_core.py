@@ -244,7 +244,8 @@ def ask():
             return jsonify({"reply": "[Oshibka] tools must be a list",
                             "provider": None, "model": None, "tokens_in": 0,
                             "tokens_out": 0}), 400
-        result = call_llm(dept, messages, model_ov, chat_id=chat_id, tools=tools)
+        result = call_llm(dept, messages, model_ov, chat_id=chat_id, tools=tools,
+                          max_tokens=d.get("max_tokens"))  # #829: output-cap пинует impl
     finally:
         if stop_typing is not None:
             stop_typing.set()

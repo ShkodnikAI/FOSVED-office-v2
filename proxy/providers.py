@@ -311,7 +311,19 @@ def _call_single_provider(provider_name, model, messages, dept='yana', max_token
         except Exception as e:
             _log_error(f"payload redact failed (отправка без redact): {e}", dept=dept, kind="redact_error")
 
-        resp = http_requests.post(prov["url"], headers=headers, json=body, timeout=prov["timeout"])
+        # #829 PROXY-PIN-1 (п.3): агрегатный счётчик upstream-запросов цикла
+        # (включая ретраи и race-дубли); is_internal (пробы/внутренние) не
+        # считаются — это не трафик агентов. Учёт не роняет вызов.
+        if not is_internal:
+            try:
+                from proxy.route_pins import note_request
+                note_request()
+            except Exception as e:  # noqa: BLE001 — учёт не роняет вызов
+                log.debug(f"[route-pins] note_request failed: {e}")
+        # #829 (п.4): redirect НЕ следует (allow_redirects=False) — тело и
+        # авторизация не должны уезжать на другой хост (эталон hydra relay).
+        resp = http_requests.post(prov["url"], headers=headers, json=body,
+                                  timeout=prov["timeout"], allow_redirects=False)
         resp.raise_for_status()
         data = resp.json()
 
@@ -606,7 +618,7 @@ def _provider_for_model(model):
     return provider
 
 
-def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None, tools=None):
+def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None, tools=None, max_tokens=None):
     """Тело call_llm (FO-025: вынесено, чтобы зеркало вешалось снаружи).
 
     Call LLM via native combo chain with circuit breaker and context compaction.
@@ -667,6 +679,35 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
     tools = soft.get("tools")
     _soft_final = bool(soft.get("final"))
 
+    # 0c. #829 PROXY-PIN-1: пины маршрута (модель + output-cap) и агрегатный
+    # гейт цикла (--max-requests) — часть политики Guardian, стоят рядом с
+    # budget.enforce/budget_soft и не обходят их. Отказ самой проверки —
+    # fail-open (гвард класса #581): пины не роняют вызов при своей ошибке.
+    try:
+        from proxy.route_pins import enforce_route_policy
+        _pin_reject = enforce_route_policy(dept, model_override, max_tokens,
+                                           command=command)
+    except Exception as e:  # noqa: BLE001 — проверка не должна ронять вызов
+        _log_error(f"route pins check failed (пины пропущены): {e}", dept=dept, kind="route_pins")
+        _pin_reject = None
+    if _pin_reject is not None:
+        return _pin_reject
+    # #829: валидированный агентский output-cap и пин маршрута сужают дефолты
+    # маршрута ниже; потолок провайдера PROVIDER_MAX_TOKENS применяется
+    # в точках вызова как раньше. model_override=None и max_tokens=None —
+    # поведение прежнее (дефолты маршрута, пин только сужает).
+    try:
+        from proxy.route_pins import output_cap_for
+        _pin_cap = output_cap_for(dept)
+    except Exception:  # noqa: BLE001
+        _pin_cap = None
+    _agent_cap = None
+    if max_tokens is not None:
+        try:
+            _agent_cap = max(int(max_tokens), 1)
+        except (TypeError, ValueError):
+            _agent_cap = None
+
     # 1. FO-016: компакция контекста (наряд #82) — offload → prune → summarize.
     # Бюджет = флор окон провайдеров combo-цепи − резерв ответа (compaction.py);
     # полные метрики конвейера — в трейсах FO-004 (event=compaction).
@@ -696,7 +737,8 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
                 log.warning(f"[override] dept={dept}: модель {_m} на удалённом провайдере {_prov} — пропуск (№715)")
                 _ov_fails.append(f"{_m} ({REMOVED_PROVIDERS[_prov]})")
                 continue
-            _res = _call_single_provider(_prov, _mmodel, messages, dept=dept, route="override")
+            _res = _call_single_provider(_prov, _mmodel, messages, dept=dept,
+                                         max_tokens=_agent_cap, route="override", tools=tools)
             if _res and _res.get("reply"):
                 if compression_saved > 0:
                     _res["compression_saved"] = compression_saved
@@ -749,7 +791,8 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
                             f"{REMOVED_PROVIDERS[provider]}. Укажите модель живого провайдера.",
                     "provider": None, "model": None, "tokens_in": 0, "tokens_out": 0,
                     "removed_provider": provider}
-        result = _call_single_provider(provider, _mmodel, messages, dept=dept, route="direct")
+        result = _call_single_provider(provider, _mmodel, messages, dept=dept,
+                                       max_tokens=_agent_cap, route="direct", tools=tools)
         if result and result.get("reply"):
             if compression_saved > 0:
                 result["compression_saved"] = compression_saved
@@ -780,6 +823,11 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
             cap = PROVIDER_MAX_TOKENS.get(prov_name)
             if cap:
                 max_tok = min(max_tok, cap)
+            # #829: пин output-cap маршрута и валидированный агентский cap сужают
+            if _pin_cap:
+                max_tok = min(max_tok, _pin_cap)
+            if _agent_cap:
+                max_tok = min(max_tok, _agent_cap)
             race_entries.append((prov_name, model, max_tok))
             if len(race_entries) >= 2:
                 break
@@ -826,6 +874,11 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
             cap = PROVIDER_MAX_TOKENS.get(prov_name)
             if cap:
                 max_tok = min(max_tok, cap)
+            # #829: пин output-cap маршрута и валидированный агентский cap сужают
+            if _pin_cap:
+                max_tok = min(max_tok, _pin_cap)
+            if _agent_cap:
+                max_tok = min(max_tok, _agent_cap)
             result = _call_single_provider(prov_name, model, messages, dept=dept, max_tokens=max_tok, route="combo:" + combo_pre)
             if result and result.get("reply"):
                 if compression_saved > 0:
@@ -860,6 +913,11 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
         elif prov_name == "cerebras" and not use_model.startswith("gpt-oss"):
             use_model = "gpt-oss-120b"
         fb_max = PROVIDER_MAX_TOKENS.get(prov_name, 4096)
+        # #829: пин output-cap маршрута и валидированный агентский cap сужают
+        if _pin_cap:
+            fb_max = min(fb_max, _pin_cap)
+        if _agent_cap:
+            fb_max = min(fb_max, _agent_cap)
         result = _call_single_provider(prov_name, use_model, messages, dept=dept, max_tokens=fb_max, route="fallback")
         if result and result.get("reply"):
             if compression_saved > 0:
@@ -872,7 +930,7 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
     return {"reply": f"[Oshibka] Vse providery nedostupny (combo={combo}): {last_err}", "provider": None, "model": None, "tokens_in": 0, "tokens_out": 0}
 
 
-def call_llm(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None, tools=None):
+def call_llm(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None, tools=None, max_tokens=None):
     """FO-025: публичная точка вызова LLM — после основного вызова дублирует
     трафик shadow-кандидату (если настроен shadow_<dept>), НЕ меняя ответ.
     Ответ кандидата никому не уходит; метрики — парные trace-записи.
@@ -881,7 +939,7 @@ def call_llm(dept, messages, model_override=None, combo=None, command='', depth=
     started = time.monotonic()
     result = _call_llm_impl(dept, messages, model_override=model_override,
                             combo=combo, command=command, depth=depth,
-                            chat_id=chat_id, tools=tools)
+                            chat_id=chat_id, tools=tools, max_tokens=max_tokens)
     try:
         from proxy.shadow import maybe_shadow
         latency_ms = (time.monotonic() - started) * 1000
@@ -951,7 +1009,8 @@ def _generate_image(prompt, size='1024x1024'):
     try:
         # Step 1: request generation
         log.info(f"Image generation request: {prompt[:80]}...")
-        resp = http_requests.post(url, json=payload, headers=headers, timeout=120)
+        resp = http_requests.post(url, json=payload, headers=headers, timeout=120,
+                              allow_redirects=False)  # #829 п.4: redirect не следует
         resp.raise_for_status()
         data = resp.json()
         images = data.get('data', [])
