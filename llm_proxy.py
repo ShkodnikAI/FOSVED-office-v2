@@ -292,6 +292,10 @@ if __name__ == "__main__":
              f"archive/digest, archive/publish, archive/daily-digest, miniapp, enrich, tg-send, dept-dashboard, office-dashboard, "
              f"expert/chart, tts, stt, scheduler/*, learning/*, audit/recent, search, generate-image, lz/deep-research, lz/osint, memory/*, "
              f"scheduler/watch-sweep, scheduler/indicator-pre-reminders, call-python")
+    # #828 RUNJOURNAL-1: журнал прогона ночного цикла — наблюдатель фасада
+    # (after_request по ночным фазам и исходящим; fail-open, mlog не тронут).
+    from proxy.run_journal import install as _run_journal_install
+    _run_journal_install(app)
     # #445 A.1: прод-сервер waitress вместо dev-сервера Werkzeug.
     # threads=16 под 512 МБ; channel_timeout=360 — длинные LLM/TTS-вызовы
     # не рвутся канальным таймаутом (дефолт 120 с меньше upstream-запросов).
