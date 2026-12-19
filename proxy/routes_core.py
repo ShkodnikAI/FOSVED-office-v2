@@ -236,7 +236,15 @@ def ask():
     try:
         # FO-016: chat_id пробрасывается — компакция пишет запись-заготовку
         # Part #83 ({"part_type":"compaction"}) в dialog_history
-        result = call_llm(dept, messages, model_ov, chat_id=chat_id)
+        # #827 BUDGET-1: tools — инструменты вызова на границе прокси
+        # (валидация списка; финальный вызов при исчерпании бюджета их
+        # не пропускает — fail-closed в budget_soft).
+        tools = d.get("tools")
+        if tools is not None and not isinstance(tools, list):
+            return jsonify({"reply": "[Oshibka] tools must be a list",
+                            "provider": None, "model": None, "tokens_in": 0,
+                            "tokens_out": 0}), 400
+        result = call_llm(dept, messages, model_ov, chat_id=chat_id, tools=tools)
     finally:
         if stop_typing is not None:
             stop_typing.set()
