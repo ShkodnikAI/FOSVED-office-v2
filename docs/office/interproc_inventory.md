@@ -48,8 +48,8 @@
 | Метрика | Значение |
 |---|---|
 | Файлов в поверхности | 36 |
-| Паттернов (вхождений) | 1440 |
-| Уникальных имён паттернов | 1356 |
+| Паттернов (вхождений) | 1441 |
+| Уникальных имён паттернов | 1357 |
 | Конфиг-блоков верхнего уровня с env | 6 |
 | Паттернов-источников всего | 211|
 | env/env_or-читатели (имена) | 30|
@@ -94,7 +94,7 @@
 | `ForgeCheckPipeline` | dept/forge.mlog:888 | `FORGE_RUN_ENABLED` | env |
 | `ForgeCreateRepo` | dept/forge.mlog:125 | `FORGE_GITHUB_OWNER` | env |
 | `ForgeReposDir` | dept/forge.mlog:18 | `FORGE_REPOS_DIR` | env |
-| `GroupRouter` | app.mlog:5926 | `OWNER_TELEGRAM_ID` | env |
+| `GroupRouter` | app.mlog:5950 | `OWNER_TELEGRAM_ID` | env |
 | `LZDailyDigest` | dept/lz.mlog:1356 | `OWNER_TELEGRAM_ID` | env |
 | `LZProvRecord` | dept/lz.mlog:700 | `METALOGOS_LLM_MODEL`, `METALOGOS_LLM_PROVIDER` | env_or |
 | `NightLzPhase` | app.mlog:1912 | `OWNER_TELEGRAM_ID` | env |
@@ -102,7 +102,7 @@
 | `OutboxFlush` | dept/scheduler.mlog:598 | `OWNER_TELEGRAM_ID` | env |
 | `OwnerTelegramId` | dept/utils.mlog:540 | `OWNER_TELEGRAM_ID` | env |
 | `RenderUrl` | dept/utils.mlog:536 | `RENDER_URL` | env_or |
-| `ReposAccessToken` | app.mlog:2272 | `CRON_SECRET` | env |
+| `ReposAccessToken` | app.mlog:2294 | `CRON_SECRET` | env |
 | `RequireInternalAuth` | app.mlog:940 | `INTERNAL_API_TOKEN` | env_or |
 | `RequireInternalAuth` | dogfood_staging.mlog:624 | `INTERNAL_API_TOKEN` | env_or |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | `TELEGRAM_BOT_TOKEN` | env |
@@ -114,7 +114,7 @@
 | `TavilyDailyBudget` | dept/utils.mlog:434 | `OSP_TAVILY_DAILY_BUDGET` | env_or |
 | `TavilyKey` | dept/utils.mlog:409 | `TAVILY_API_KEY` | env_or |
 | `TgToken` | dept/utils.mlog:402 | `TELEGRAM_BOT_TOKEN` | env |
-| `WebhookBody` | app.mlog:3059 | `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
+| `WebhookBody` | app.mlog:3081 | `LOCKDOWN_PASSWORD`, `OWNER_TELEGRAM_ID`, `RENDER_URL` | env |
 | `_RunInScratch` | dept/forge.mlog:1092 | `METALOGOS_EXEC_TIMEOUT_SECS` | env |
 | `_RunMemLimitKB` | dept/forge.mlog:992 | `FORGE_RUN_VLIMIT_KB` | env |
 
@@ -166,8 +166,8 @@
 | `GetOwnerProfile` | dogfood_staging.mlog:1145 | http_post |
 | `GetOwnerProfile` | dept/context.mlog:132 | http_post |
 | `GoldenEvalsSlot` | dept/scheduler.mlog:502 | http_post |
-| `GroupBotUsername` | app.mlog:5983 | http_post |
-| `GroupRouter` | app.mlog:5926 | http_post |
+| `GroupBotUsername` | app.mlog:6007 | http_post |
+| `GroupRouter` | app.mlog:5950 | http_post |
 | `HandleDesignImage` | app.mlog:1320 | http_post |
 | `HandleDesignImage` | dogfood_staging.mlog:1003 | http_post |
 | `HandleLZ` | dept/lz.mlog:220 | http_post |
@@ -184,9 +184,9 @@
 | `MorningBrief` | dept/scheduler.mlog:132 | http_post |
 | `NaradSendButtons` | dept/narad.mlog:167 | http_post |
 | `NightLzPhase` | app.mlog:1912 | http_post |
-| `NightSlot` | app.mlog:1989 | http_post |
+| `NightSlot` | app.mlog:2005 | http_post |
 | `NightSlot` | dogfood_staging.mlog:122 |  |
-| `NightTickCore` | app.mlog:6660 | respond |
+| `NightTickCore` | app.mlog:6684 | respond |
 | `NightTickSlot` | dept/scheduler.mlog:949 | http_get, http_post |
 | `NotifyDevHotfix` | dept/qa.mlog:1837 | send_message |
 | `OSPBenchFetchSet` | dept/osp.mlog:3152 | http_get |
@@ -207,7 +207,7 @@
 | `RenderCardPdfViaProxy` | dept/visual.mlog:1030 | http_post |
 | `RenderCardPngViaProxy` | dept/visual.mlog:1062 | http_post |
 | `RenderSvgPdfViaProxy` | dept/visual.mlog:1048 | http_post |
-| `ReposTaskPage` | app.mlog:2989 | respond |
+| `ReposTaskPage` | app.mlog:3011 | respond |
 | `ReviewQueueCard` | app.mlog:787 | http_post |
 | `ReviewQueueCard` | dogfood_staging.mlog:504 | http_post |
 | `RouteAmbiguous` | dept/route_eval.mlog:99 | http_post |
@@ -242,7 +242,7 @@
 | `TopicsBootstrap` | app.mlog:697 | http_post |
 | `UpdateConsensus` | app.mlog:1493 | write_file |
 | `UpdateConsensus` | dogfood_staging.mlog:1508 | write_file |
-| `WebhookBody` | app.mlog:3059 | http_get, http_post, respond, send_message, write_file |
+| `WebhookBody` | app.mlog:3081 | http_get, http_post, respond, send_message, write_file |
 | `YanaAutoMemorize` | dogfood_staging.mlog:2156 | http_post |
 | `YanaAutoMemorize` | dept/yana.mlog:516 | http_post |
 | `YanaCheckShop` | dogfood_staging.mlog:2208 | http_post |

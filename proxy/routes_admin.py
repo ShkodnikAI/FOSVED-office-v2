@@ -2505,6 +2505,25 @@ def api_usage_by_key():
         return jsonify({"status": "error", "message": str(e)[:200]}), 500
 
 
+@app.get("/api/latency-metrics")
+def api_latency_metrics():
+    """#823 п.2+4: сквозные latency-метрики — P50/P95 LLM-вызовов (срезы
+    департамент/провайдер) + статистика ingress-очереди (#820): обработка,
+    dead-letter («неотвеченные»). Shadow-модель: только чтение ленты и
+    файлов очереди, прод-поведение не меняет."""
+    try:
+        days = max(1, min(int(request.args.get("days", "1")), 30))
+    except Exception:  # noqa: BLE001
+        days = 1
+    try:
+        from proxy.latency_metrics import llm_latency, ingress_stats
+        return jsonify({"status": "ok", "llm": llm_latency(days),
+                        "ingress": ingress_stats(days)})
+    except Exception as e:  # noqa: BLE001
+        _log_error(f"latency-metrics api failed: {e}", dept="admin", kind="db_read")
+        return jsonify({"status": "error", "message": str(e)[:200]}), 500
+
+
 @app.get("/api/integrations")
 def api_integrations_list():
     """Список известных интеграций со статусом. Значение ключа никогда не отдаётся целиком.

@@ -2985,6 +2985,9 @@ CALL_PYTHON_ALLOWED = {
     "llm_verifier": {"select", "score", "verify", "rank"},
     # #602: учёт по ключам — ночная лента в сводку 07:15 (shadow, метаданные)
     "usage_by_key": {"night_block"},
+    # #823 OPS-HARDEN-1: latency-метрики — ночная лента в сводку 07:15
+    # (P50/P95 LLM + ingress-очередь/dead-letter; shadow, только чтение)
+    "latency_metrics": {"night_block"},
     # FO-035 A.2: secrets_store (SEC-5 минимальный) — AES-256-GCM, FORGE_MASTER_KEY
     "forge_secrets": {"set", "get", "write_env_file", "write_git_askpass"},  # n784 ст.3
     # FORGE #221: детерминированные источники ЛЗ (arXiv/HN/GitHub) в общем пути /lz

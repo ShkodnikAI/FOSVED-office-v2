@@ -1959,6 +1959,22 @@ pattern NightUsageKeyLine() -> String {
   return usage_res
 }
 
+// ── #823 OPS-HARDEN-1: строка ночной сводки — latency-метрики ─────────────
+// P50/P95 LLM-вызовов (срез департамент/провайдер) + ingress-очередь (#820):
+// время обработки DONE-событий, длина очереди, dead-letter за сутки как
+// «неотвеченные» (п.4 наряда). Shadow-контур: call_python →
+// latency_metrics.night_block(), только чтение — отчёт не меняет прод.
+// Образец гвардов — NightUsageKeyLine выше (конверт call-python → поле result).
+pattern NightLatencyLine() -> String {
+  let latency_env = TryVal(try call_python("latency_metrics", "night_block", "[]"))
+  if redact(to_string(latency_env), "hash_only") == redact("()", "hash_only") then { return "⏱ Latency: недоступна (call-python не ответил)" }
+  let latency_json = TryVal(try parse_json(to_string(latency_env)))
+  if redact(to_string(latency_json), "hash_only") == redact("()", "hash_only") then { return "⏱ Latency: недоступна (ответ call-python не разобран)" }
+  let latency_res = trim(to_string(json_get(latency_json, "result", "")))
+  if redact(latency_res, "hash_only") == redact("", "hash_only") then { return "⏱ Latency: недоступна (пустой ответ night_block)" }
+  return latency_res
+}
+
 // ── #821 BOT-LOOP-1: строка ночной сводки — бот-раунды деп↔деп ──────
 // Счётчики суток пишет team.mlog (TeamLoopDayBump). Пусто в тихий день
 // (без консультаций и блокировок) — лента без мусора. Алерт-форма (#821
@@ -2017,6 +2033,12 @@ pattern NightSlot() -> String {
   // #687 A.5: из конверта call-python извлекается поле result — в ленту уходит
   // текст отчёта, а не сырой конверт (прод 08.11: блок пришёл с обёрткой result/type).
   let _ = TryVal(try OutboxPut("usage-by-key", NightUsageKeyLine()))
+
+  // ── #823 OPS-HARDEN-1: latency-метрики — лента ночной сводки 07:15 ──
+  // P50/P95 LLM (департамент/провайдер) + ingress-очередь и dead-letter
+  // («неотвеченные», п.4 наряда). Ошибка отчёта ночную сводку не ломает
+  // (TryVal, образец usage-by-key выше).
+  let _ = TryVal(try OutboxPut("latency", NightLatencyLine()))
 
   // ── #821 BOT-LOOP-1: бот-раунды деп↔деп — лента ночной сводки 07:15 ──
   // Пустая строка (тихий день) не кладётся — outbox без мусора. Ошибка
