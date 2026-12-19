@@ -18,6 +18,7 @@ PY_FILES = [
     "proxy/routes_core.py", "proxy/routes_tail.py", "proxy/routes_sched.py",
     "proxy/routes_admin.py", "proxy/voice.py", "proxy/guardian.py",
     "proxy/lz_github.py", "proxy/chain_parallel.py", "proxy/topics.py",
+    "proxy/group_router.py",
 ]
 MLOG_FILES = ["app.mlog"] + sorted(str(p) for p in (REPO_ROOT / "dept").glob("*.mlog"))
 
