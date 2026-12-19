@@ -3099,6 +3099,19 @@ pattern WebhookBody() -> String {
       return respond("200 ok")
     }
 
+
+    // #822 GROUP-ROUTER-1: zero-token роутер групповых чатов — до owner-check
+    // (не-владельческие группы не должны умирать на гейте владельца молча).
+    // Поглощает групповые текстовые сообщения: WAKE (деп-команда/@упоминание/
+    // ответ-боту) / AMBIENT (буфер, 0 токенов) / DROP (неавторизованный
+    // источник → audited-журнал) / hint (общая команда — подсказка без LLM).
+    // Личка и без-текстные апдейты (голос/фото) — прежний путь ниже.
+    // Решение if — по мытому биндингу (гейт UNTRUSTED_DECISION B1/№806:
+    // возврат GroupRouter производен от json_body; hash-сравнение решает).
+    let gr_text = redact(to_string(json_get(data, "message.text", "")), "all")
+    let gr_route = GroupRouter(data, chat_id, user_id, gr_text)
+    if redact(to_string(gr_route), "hash_only") != redact("", "hash_only") then { return respond("200 ok") }
+
     // Owner check — ignore non-owner
     if redact(user_id, "hash_only") != redact(owner_id, "hash_only") then { return respond("200 ok") }
 
@@ -5897,6 +5910,174 @@ return respond("200 ok") }
     return respond("200 ok")
 }
 
+
+// ── #822 GROUP-ROUTER-1: zero-token роутер групповых чатов (WAKE/AMBIENT/DROP) ──
+// Шум группы не должен доходить до LLM: релевантны упоминания бота, ответы
+// боту и команды департаментов. Решения принимает mlog по полям update —
+// без единого LLM-вызова (DoD: ambient = 0 токенов). Allowlists — kv
+// config-стороны офиса (fail-closed: пустые = всё DROP; владелец — неявно
+// в allowlist юзеров). Ambient-буфер: 30 записей / 24 ч, изоляция
+// chat_id+thread_id (один бот — bot_id константа офиса). Журнал DROP —
+// python /group-router/unknown → data/unknown_senders.json (эталон моста).
+// Границы: личка (chat.type=private) — мимо роутера прежним путём; голос/
+// фото/файлы в группах (без message.text) — passthrough прежним путём
+// (не-владельческие гасятся owner-check как сегодня; STT не трогаем);
+// AMBIENT-подмешивание — только департаментам из kv group_router_ambient_depts
+// (fail-closed default off); ephemeral-одобрения — APPROVAL-1 #819.
+
+pattern GroupRouter(data: String, chat_id: String, user_id: String, text: String) -> String {
+  // Возврат: "wake"|"ambient"|"drop"|"hint" (сообщение поглощено) или ""
+  // (не группа / нет текста — прежний путь WebhookBody: личка владельца).
+  let chat_type = redact(to_string(json_get(data, "message.chat.type", "")), "all")
+  if chat_type != "group" and chat_type != "supergroup" then { return "" }
+  if redact(text, "hash_only") == redact("", "hash_only") then { return "" }
+  // fail-closed allowlists: юзеры и группы (kv config-стороны офиса)
+  let users_allow = redact(to_string(kv_get("group_router_users")), "all")
+  let chats_allow = redact(to_string(kv_get("group_router_chats")), "all")
+  let owner_id = env("OWNER_TELEGRAM_ID")
+  let chat_ok = contains("," + chats_allow + ",", "," + chat_id + ",")
+  let user_ok = contains("," + users_allow + ",", "," + user_id + ",") or redact(user_id, "hash_only") == redact(owner_id, "hash_only")
+  let thread_id = redact(to_string(json_get(data, "message.message_thread_id", "")), "all")
+  if chat_ok == false or user_ok == false then {
+    // DROP: неавторизованный источник — audited-журнал без текста (privacy:
+    // только метаданные: длина, не содержимое)
+    let _ = AuditLog("group_router_drop", "webhook", "chat=" + chat_id + " user=" + user_id + " chat_ok=" + to_string(chat_ok) + " user_ok=" + to_string(user_ok))
+    let jbody = json_encode({chat_id: to_float(chat_id), user_id: to_float(user_id), username: redact(to_string(json_get(data, "message.from.username", "")), "all"), first_name: redact(to_string(json_get(data, "message.from.first_name", "")), "all"), text_len: length(text), ts: now()})
+    let _ = TryVal(try http_post("http://127.0.0.1:4000/group-router/unknown", redact(jbody, "all"), "application/json", 10.0))
+    return "drop"
+  }
+  // WAKE-триггеры (zero-token): департаментская команда "/" / @упоминание
+  // бота / ответ на сообщение бота. Свободный текст БЕЗ упоминания — всегда
+  // AMBIENT (ключевые слова детектора не будят: шум = 0 токенов).
+  let dept_guess = DetectDepartment(text)
+  let is_cmd = starts_with(trim(text), "/")
+  if is_cmd then {
+    if dept_guess == "" then {
+      // общая команда офиса в группе — честная подсказка без LLM (контур
+      // общих команд — личка бота); не буфер и не будильник
+      if thread_id != "" then {
+        let _ = SendTelegramReplyThread(chat_id, "Общие команды офиса — в личном чате бота. В группах: команды департаментов (/osp, /finance, …) и упоминания бота.", thread_id)
+      } else {
+        let _ = SendTelegramReply(chat_id, "Общие команды офиса — в личном чате бота. В группах: команды департаментов (/osp, /finance, …) и упоминания бота.")
+      }
+      let _ = AuditLog("group_router_hint", "webhook", "chat=" + chat_id + " user=" + user_id)
+      return "hint"
+    }
+    let _ = GroupWakeDispatch(text, chat_id, thread_id, user_id, dept_guess)
+    return "wake"
+  }
+  let replies_bot = redact(to_string(json_get(data, "message.reply_to_message.from.is_bot", "false")), "hash_only") == redact("true", "hash_only")
+  let mut mentioned = false
+  let bot_name = GroupBotUsername()
+  if bot_name != "" then {
+    if contains(lower(text), "@" + lower(bot_name)) then { let mentioned = true }
+  }
+  if mentioned or replies_bot then {
+    let _ = GroupWakeDispatch(text, chat_id, thread_id, user_id, "")
+    return "wake"
+  }
+  // AMBIENT: авторизованное сообщение без триггера → буфер, 0 токенов
+  let _ = GroupAmbientPush(chat_id, thread_id, user_id, text)
+  let _ = AuditLog("group_router_ambient", "webhook", "chat=" + chat_id + " user=" + user_id)
+  return "ambient"
+}
+
+pattern GroupBotUsername() -> String {
+  // @username бота — кэш kv (заполняется из python /group-router/botname;
+  // getMe-кэш общий с #818 proxy/topics.py). Пусто — упоминания
+  // недетектируемы, роутер честно продолжает без WAKE-по-упоминанию.
+  let cached = redact(to_string(kv_get("tg_bot_username")), "all")
+  if cached != "" then { return cached }
+  let bres = to_string(TryVal(try http_post("http://127.0.0.1:4000/group-router/botname", "{}", "application/json", 5.0)))
+  let bparsed = TryVal(try parse_json(bres))
+  let bname = redact(to_string(json_get(bparsed, "username", "")), "all")
+  if bname != "" then { let _ = kv_set("tg_bot_username", bname) }
+  return bname
+}
+
+pattern GroupAmbientPush(chat_id: String, thread_id: String, user_id: String, text: String) -> String {
+  // ambient-буфер наряда п.2: max 30 записей / окно 24 ч, изоляция
+  // chat_id+thread_id (bot_id константа офиса — один бот). Формат строки
+  // "ts|user|текст≤200". Кольцо: режем по времени и хвосту.
+  let key = "ambient_" + chat_id + "_" + thread_id
+  let raw = redact(to_string(kv_get(key)), "all")
+  let cutoff = now() - 86400.0
+  let mut kept = ""
+  each ln in split(raw, "\n") {
+    if length(ln) > 2.0 then {
+      let ts = to_float(get(split(ln, "|"), 0.0))
+      if ts >= cutoff then { let kept = kept + ln + "\n" }
+    }
+  }
+  let fresh = to_string(now()) + "|" + user_id + "|" + substring(text, 0.0, 200.0)
+  let mut out = kept + fresh + "\n"
+  // хвост ≤30 записей: пропускаем первые (total-30) строк
+  let parts = split(out, "\n")
+  let total = length(parts)
+  let skip = total - 30.0
+  let mut i = 0.0
+  let mut final = ""
+  each ln in parts {
+    let i = i + 1.0
+    if i > skip and length(ln) > 2.0 then { let final = final + ln + "\n" }
+  }
+  let _ = kv_set(key, final)
+  return "ok"
+}
+
+pattern GroupAmbientSnapshot(chat_id: String, thread_id: String) -> String {
+  // последние ≤10 записей буфера как контекст-строки "user: текст"
+  let key = "ambient_" + chat_id + "_" + thread_id
+  let raw = redact(to_string(kv_get(key)), "all")
+  if raw == "" then { return "" }
+  let parts = split(raw, "\n")
+  let total = length(parts)
+  let skip = total - 10.0
+  let mut i = 0.0
+  let mut out = ""
+  each ln in parts {
+    let i = i + 1.0
+    if i > skip and length(ln) > 2.0 then {
+      let fields = split(ln, "|")
+      let uname = redact(to_string(get(fields, 1.0)), "all")
+      let utext = redact(to_string(get(fields, 2.0)), "all")
+      let out = out + uname + ": " + utext + "\n"
+    }
+  }
+  return out
+}
+
+pattern GroupWakeDispatch(text: String, chat_id: String, thread_id: String, user_id: String, dept_guess: String) -> String {
+  // WAKE: маршрутизация профильному департаменту (детектор команд) с
+  // ambient-подмешиванием — ТОЛЬКО для департаментов из kv
+  // group_router_ambient_depts (fail-closed, default off). Ответ — в группу
+  // (в топик, если WAKE пришёл из топика). Пустой ответ отдела — громко.
+  let dept = dept_guess
+  if redact(dept, "hash_only") == redact("", "hash_only") then { let dept = "yana" }
+  let mut query = text
+  if contains("," + redact(to_string(kv_get("group_router_ambient_depts")), "all") + ",", "," + dept + ",") then {
+    let snap = GroupAmbientSnapshot(chat_id, thread_id)
+    if snap != "" then {
+      let query = "Контекст обсуждения в группе (сообщения без обращений к боту, последние):\n" + snap + "\nЗапрос: " + text
+    }
+  }
+  let reply = redact(to_string(TryVal(try HandleDeptQuery(dept, query, chat_id))), "all")
+  let _ = AuditLog("group_router_wake", dept, "chat=" + chat_id + " user=" + user_id + " ambient_chars=" + to_string(length(query) - length(text)))
+  if redact(reply, "hash_only") == redact("", "hash_only") or redact(reply, "hash_only") == redact("()", "hash_only") then {
+    if thread_id != "" then {
+      let _ = SendTelegramReplyThread(chat_id, "Отдел " + dept + " не ответил (модели недоступны).", thread_id)
+    } else {
+      let _ = SendTelegramReply(chat_id, "Отдел " + dept + " не ответил (модели недоступны).")
+    }
+    return "empty"
+  }
+  if thread_id != "" then {
+    let _ = SendTelegramReplyThread(chat_id, substring(reply, 0.0, 3500.0), thread_id)
+  } else {
+    let _ = SendTelegramReply(chat_id, substring(reply, 0.0, 3500.0))
+  }
+  return "ok"
+}
 // ── №603 C.1/C.2: делегирование Яны — единый блок для обеих веток ──────────
 // Вынесено из WebhookBody (ветка dept == "yana") как есть; вызывается и из
 // ветки по умолчанию (detect-dept вернул пусто — раньше туда уходил голый

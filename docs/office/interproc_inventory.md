@@ -48,19 +48,19 @@
 | Метрика | Значение |
 |---|---|
 | Файлов в поверхности | 36 |
-| Паттернов (вхождений) | 1435 |
-| Уникальных имён паттернов | 1351 |
+| Паттернов (вхождений) | 1440 |
+| Уникальных имён паттернов | 1356 |
 | Конфиг-блоков верхнего уровня с env | 6 |
-| Паттернов-источников всего | 210|
-| env/env_or-читатели (имена) | 29|
+| Паттернов-источников всего | 211|
+| env/env_or-читатели (имена) | 30|
 | Возврат вывода LLM (call_llm) | 177|
 | Читатели ввода запроса (json_body/query_param) | 3|
-| Паттернов-стоков (уникальных имён) | 100|
+| Паттернов-стоков (уникальных имён) | 102|
 | HTTP-маршрутов serve | 74|
-| Транзитивных потоков источник→сток | 298|
-| Прямых рёбер «источник→сток» | 95 |
-| Швов — источников, чьё значение достигает стока в ДРУГОМ теле | 183 |
-| Интра-процедурных потоков (источник и сток в одном теле — видит аудит сегодня) | 16 |
+| Транзитивных потоков источник→сток | 317|
+| Прямых рёбер «источник→сток» | 98 |
+| Швов — источников, чьё значение достигает стока в ДРУГОМ теле | 184 |
+| Интра-процедурных потоков (источник и сток в одном теле — видит аудит сегодня) | 17 |
 
 **Классы источников и стоков** (определения наряда п.1):
 источник = паттерн, возвращающий `env`/`env_or` (секрет или конфиг), вывод
@@ -81,7 +81,7 @@
 | `db` | dept/forge_create_bridge.mlog:19 | `DATABASE_URL` |
 | `db` | dept/osp.mlog:48 | `DATABASE_URL` |
 
-### 2.1 Паттерны-источники: env / env_or (29)
+### 2.1 Паттерны-источники: env / env_or (30)
 
 | Паттерн | Файл:строка | env-переменные | Вид |
 |---|---|---|---|
@@ -94,6 +94,7 @@
 | `ForgeCheckPipeline` | dept/forge.mlog:888 | `FORGE_RUN_ENABLED` | env |
 | `ForgeCreateRepo` | dept/forge.mlog:125 | `FORGE_GITHUB_OWNER` | env |
 | `ForgeReposDir` | dept/forge.mlog:18 | `FORGE_REPOS_DIR` | env |
+| `GroupRouter` | app.mlog:5926 | `OWNER_TELEGRAM_ID` | env |
 | `LZDailyDigest` | dept/lz.mlog:1356 | `OWNER_TELEGRAM_ID` | env |
 | `LZProvRecord` | dept/lz.mlog:700 | `METALOGOS_LLM_MODEL`, `METALOGOS_LLM_PROVIDER` | env_or |
 | `NightLzPhase` | app.mlog:1912 | `OWNER_TELEGRAM_ID` | env |
@@ -129,7 +130,7 @@
 | `ReposTaskPage` | app.mlog:2852 | query_param |
 | `WebhookBody` | app.mlog:2922 | json_body |
 
-### 2.4 Паттерны-стоки (100 уникальных имён)
+### 2.4 Паттерны-стоки (102 уникальных имён)
 
 | Паттерн | Файл:строка | Стоки |
 |---|---|---|
@@ -165,6 +166,8 @@
 | `GetOwnerProfile` | dogfood_staging.mlog:1145 | http_post |
 | `GetOwnerProfile` | dept/context.mlog:132 | http_post |
 | `GoldenEvalsSlot` | dept/scheduler.mlog:502 | http_post |
+| `GroupBotUsername` | app.mlog:5983 | http_post |
+| `GroupRouter` | app.mlog:5926 | http_post |
 | `HandleDesignImage` | app.mlog:1320 | http_post |
 | `HandleDesignImage` | dogfood_staging.mlog:1003 | http_post |
 | `HandleLZ` | dept/lz.mlog:220 | http_post |
@@ -183,7 +186,7 @@
 | `NightLzPhase` | app.mlog:1912 | http_post |
 | `NightSlot` | app.mlog:1989 | http_post |
 | `NightSlot` | dogfood_staging.mlog:122 |  |
-| `NightTickCore` | app.mlog:6481 | respond |
+| `NightTickCore` | app.mlog:6660 | respond |
 | `NightTickSlot` | dept/scheduler.mlog:949 | http_get, http_post |
 | `NotifyDevHotfix` | dept/qa.mlog:1837 | send_message |
 | `OSPBenchFetchSet` | dept/osp.mlog:3152 | http_get |
