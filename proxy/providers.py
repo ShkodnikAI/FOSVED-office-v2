@@ -606,13 +606,15 @@ def _provider_for_model(model):
     return provider
 
 
-def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None):
+def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None, tools=None):
     """Тело call_llm (FO-025: вынесено, чтобы зеркало вешалось снаружи).
 
     Call LLM via native combo chain with circuit breaker and context compaction.
 
     Flow:
     0. FO-024: budget enforcement (soft 80% alert / hard 100% econom / stop 120%)
+    0b. #827 BUDGET-1: мягкое исчерпание Hydra-стиля (счётчики в контекст,
+        финальный вызов без инструментов, резерв +2, обрыв после потолка)
     1. FO-016: compact context if over budget (offload → prune → summarize)
     2. Select combo chain (or use model_override for direct single-provider call)
     3. Walk the chain: for each (provider, odels]), try each model until one works
@@ -639,6 +641,31 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
                           "Аварийные команды (/status /budget /admin) живы."),
                 "provider": None, "model": None, "tokens_in": 0, "tokens_out": 0,
                 "budget_state": "stop"}
+
+    # 0b. #827 BUDGET-1: мягкое исчерпание (эталон hydra step_budget +
+    # FORCE_ANSWER): бюджет не рвёт работу агента, а доводит её до ответа.
+    # Счётчики 0/50/75/90/95% и финальная пометка — в контекст агента
+    # (system-роль, до компакции: блок проходит её насквозь — system-роли
+    # prune/summarize не трогают); финальный вызов не пропускает инструменты
+    # (fail-closed); жёсткий потолок = исчерпание + 2 вызова, после — обрыв.
+    # Слой fail-open: отказ soft-слоя не роняет вызов (гвард как у enforce).
+    try:
+        from proxy.budget_soft import budget_gate as _budget_soft_gate
+        soft = _budget_soft_gate(dept, bstate, messages, tools=tools)
+    except Exception as e:  # noqa: BLE001 — soft-слой не роняет вызовы LLM
+        _log_error(f"budget soft gate crashed: {e}", dept=dept, kind="budget_soft")
+        soft = {"inject": [], "final": False, "cutoff": False, "tools": tools,
+                "trace": None}
+    if soft.get("cutoff"):
+        from proxy.budget_soft import CUTOFF_REPLY as _BUDGET_CUTOFF_REPLY
+        return {"reply": _BUDGET_CUTOFF_REPLY,
+                "provider": None, "model": None, "tokens_in": 0, "tokens_out": 0,
+                "budget_state": "stop", "budget_cutoff": "reserve_exhausted"}
+    if soft.get("inject"):
+        from proxy.budget_soft import inject_system_blocks
+        messages = inject_system_blocks(messages, soft["inject"])
+    tools = soft.get("tools")
+    _soft_final = bool(soft.get("final"))
 
     # 1. FO-016: компакция контекста (наряд #82) — offload → prune → summarize.
     # Бюджет = флор окон провайдеров combo-цепи − резерв ответа (compaction.py);
@@ -673,6 +700,8 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
             if _res and _res.get("reply"):
                 if compression_saved > 0:
                     _res["compression_saved"] = compression_saved
+                if _soft_final:
+                    _res["budget_final"] = True
                 log.info(f"[override] dept={dept}: ответ от {_prov}/{_mmodel} (назначение отдела, №586 C.1)")
                 return _res
             _ov_fails.append(f"{_prov}/{_mmodel}")
@@ -724,6 +753,8 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
         if result and result.get("reply"):
             if compression_saved > 0:
                 result["compression_saved"] = compression_saved
+            if _soft_final:
+                result["budget_final"] = True
             return result
         # If direct call failed, fall through to combo chain
         log.warning(f"Direct call failed for {provider}/{model_override}, falling back to combo chain")
@@ -768,6 +799,8 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
                         if result and result.get("reply"):
                             if compression_saved > 0:
                                 result["compression_saved"] = compression_saved
+                            if _soft_final:
+                                result["budget_final"] = True
                             result["combo"] = combo
                             log.info(f"Race winner: {result.get('provider')}/{result.get('model')}")
                             return result
@@ -797,6 +830,8 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
             if result and result.get("reply"):
                 if compression_saved > 0:
                     result["compression_saved"] = compression_saved
+                if _soft_final:
+                    result["budget_final"] = True
                 result["combo"] = combo
                 return result
 
@@ -829,20 +864,24 @@ def _call_llm_impl(dept, messages, model_override=None, combo=None, command='', 
         if result and result.get("reply"):
             if compression_saved > 0:
                 result["compression_saved"] = compression_saved
+            if _soft_final:
+                result["budget_final"] = True
             return result
         last_err = f"{prov_name}/{use_model}"
 
     return {"reply": f"[Oshibka] Vse providery nedostupny (combo={combo}): {last_err}", "provider": None, "model": None, "tokens_in": 0, "tokens_out": 0}
 
 
-def call_llm(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None):
+def call_llm(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None, tools=None):
     """FO-025: публичная точка вызова LLM — после основного вызова дублирует
     трафик shadow-кандидату (если настроен shadow_<dept>), НЕ меняя ответ.
-    Ответ кандидата никому не уходит; метрики — парные trace-записи."""
+    Ответ кандидата никому не уходит; метрики — парные trace-записи.
+    #827: tools — инструменты вызова (граница прокси); на финальном вызове
+    (исчерпание бюджета) гейт не пропускает их fail-closed (budget_soft)."""
     started = time.monotonic()
     result = _call_llm_impl(dept, messages, model_override=model_override,
                             combo=combo, command=command, depth=depth,
-                            chat_id=chat_id)
+                            chat_id=chat_id, tools=tools)
     try:
         from proxy.shadow import maybe_shadow
         latency_ms = (time.monotonic() - started) * 1000

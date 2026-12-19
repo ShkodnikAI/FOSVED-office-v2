@@ -152,7 +152,7 @@ class TestAskYanaPilot:
                             lambda cid, stop: finalize.append(cid))
         monkeypatch.setattr(_rc, "tg_status", lambda *a, **k: True)
         monkeypatch.setattr(_rc, "call_llm",
-                            lambda dept, messages, model=None, chat_id=None:
+                            lambda dept, messages, model=None, chat_id=None, tools=None:
                             {"reply": "ok", "provider": "p", "model": "m",
                              "tokens_in": 1, "tokens_out": 1})
         c = llm_proxy.app.test_client()
@@ -174,7 +174,7 @@ class TestAskYanaPilot:
                             lambda cid, stop: finalize.append(cid))
         monkeypatch.setattr(_rc, "tg_status", lambda *a, **k: True)
         monkeypatch.setattr(_rc, "call_llm",
-                            lambda dept, messages, model=None, chat_id=None:
+                            lambda dept, messages, model=None, chat_id=None, tools=None:
                             {"reply": "ok", "provider": "p", "model": "m",
                              "tokens_in": 1, "tokens_out": 1})
         c = llm_proxy.app.test_client()
@@ -194,7 +194,7 @@ class TestAskYanaPilot:
         monkeypatch.setattr(_rc, "_rich_draft_finalize", lambda cid, stop: None)
         monkeypatch.setattr(_rc, "tg_status", lambda *a, **k: True)
         monkeypatch.setattr(_rc, "call_llm",
-                            lambda dept, messages, model=None, chat_id=None:
+                            lambda dept, messages, model=None, chat_id=None, tools=None:
                             {"reply": "ok", "provider": "p", "model": "m",
                              "tokens_in": 1, "tokens_out": 1})
         c = llm_proxy.app.test_client()
