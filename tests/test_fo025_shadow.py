@@ -49,7 +49,9 @@ def _impl_ok(monkeypatch, reply="MAIN-REPLY", model="glm-4.6"):
     """Мокаем ТЕЛО call_llm (impl), зеркало должно остаться снаружи."""
     calls = {"n": 0}
 
-    def fake_impl(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None):
+    def fake_impl(dept, messages, model_override=None, combo=None, command='', depth=2, chat_id=None, tools=None):
+        # #827 BUDGET-1: tools — новый kwarg границы прокси (финальный вызов
+        # при исчерпании бюджета не пропускает их fail-closed); стаб принимает.
         calls["n"] += 1
         return {"reply": reply, "provider": "zai", "model": model,
                 "tokens_in": 100, "tokens_out": 50}
