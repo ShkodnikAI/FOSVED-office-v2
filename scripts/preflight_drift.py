@@ -9,10 +9,19 @@
               счётчик skills_count; логика снапшота — scripts/skills_snapshot.py);
   adr       — нумерация docs/adr/*.md непрерывна 0001..N без дублей
               (файловая нумерация решений; наряды офиса нумерует GitHub,
-              файловый эквивалент нумерации — ADR).
+              файловый эквивалент нумерации — ADR);
+  retire    — #832 CLEANUP-1: ретир-ценз (WARN, числовой базлайн — как
+              режим гейта #784/dead_pattern_gate, но не FAIL): мёртвые
+              вызовы mlog→:4000 (deadcall_detector), DEAD-паттерны и дубли
+              определений (dead_pattern_registry). Базлайн ужесточается со
+              временем (после чисток правится руками); перевод в FAIL —
+              отдельное решение владельца после первой статистики.
 
 Использование:
-  python3 scripts/preflight_drift.py check          # все чеки, rc=1 при дрейфе
+  python3 scripts/preflight_drift.py check          # все быстрые чеки, rc=1 при дрейфе
+  python3 scripts/preflight_drift.py check --retire # + ретир-ценз: полный
+                                                    # registry (~минуты, полный
+                                                    # preflight шлёт именно его)
   python3 scripts/preflight_drift.py fix [--only inventory]
                                                     # автосинк ПО СПИСКУ: §2.1/§2.4
                                                     # инвентаря — правки в worktree,
@@ -23,7 +32,7 @@
 
 Границы (#824): ничего не удаляет, гейты не ослабляет; fix не трогает §1-счётчики,
 прямые рёбра (§2.5) и прозу — они правятся по §8 документа руками, при дрейфе
-check это подскажет.
+check это подскажет. #832: retire — WARN, не валит rc (до решения владельца).
 """
 
 import argparse
@@ -42,6 +51,85 @@ SKILLS = os.path.join(REPO, "skills")
 ADR = os.path.join(REPO, "docs", "adr")
 
 FIXABLE = ("inventory",)  # автосинк-список #824 (по списку, с диффом на ревью)
+
+# ── #832 CLEANUP-1: ретир-ценз — WARN с числовым базлайном (не FAIL) ────────
+# Базлайн = зафиксированная на момент наряда статистика; после каждой чистки
+# числа правятся руками вниз (ужесточение со временем). Перевод в FAIL —
+# отдельное решение владельца после первой статистики (задача 2 наряда).
+DEADCALL_BASELINE = 0      # мёртвые вызовы mlog→:4000 (кроме ложняка /cron/)
+PROD_DEAD_BASELINE = 0     # DEAD-паттерны в прод-замыкании app.mlog (#784: чисто)
+ALL_DEAD_BASELINE = 37     # все DEAD (включая test/probe-файлы)
+DUPES_BASELINE = 8         # дубли определений — охранная грамота ADR-0014
+DEADCALL_ALLOWED = {"/cron/"}  # известный префиксный ложняк (роуты /cron/* живы)
+
+
+def _load_registry():
+    """#832: загрузить dead_pattern_registry как модуль (точка стаба тестов)."""
+    spec = importlib.util.spec_from_file_location(
+        "dead_pattern_registry",
+        os.path.join(REPO, "scripts", "dead_pattern_registry.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def check_retire_census(with_registry: bool):
+    """#832: ретир-ценз — WARN-строки, не FAIL (rc не меняется вызывающим).
+    with_registry=False — только быстрая часть (deadcall_detector, секунды);
+    True — плюс полный dead_pattern_registry (~минуты: полный preflight)."""
+    warns = []
+    # 1) deadcall_detector: мёртвые вызовы mlog→:4000
+    try:
+        out = subprocess.run(
+            ["python3", "scripts/deadcall_detector.py"],
+            cwd=REPO, capture_output=True, text=True, timeout=120,
+        ).stdout
+        dead_calls = [line.split("←")[0].strip()
+                      for line in out.splitlines()
+                      if line.strip().startswith("/") and "←" in line]
+        unexpected = [p for p in dead_calls if p not in DEADCALL_ALLOWED]
+        if unexpected:
+            warns.append(f"мёртвые вызовы mlog→:4000: {len(unexpected)} "
+                          f"(базлайн {DEADCALL_BASELINE}): {sorted(unexpected)[:6]}")
+        else:
+            print(f"OK retire deadcall: 0 вне ложняка /cron/ "
+                  f"(базлайн {DEADCALL_BASELINE})")
+    except Exception as e:  # noqa: BLE001 — ценз не роняет preflight
+        warns.append(f"deadcall_detector не прошёл сам: {e}")
+    # 2) dead_pattern_registry (тяжёлый — только по --retire)
+    if with_registry:
+        try:
+            data = _load_registry().collect()
+            prod_dead = [n for n, i in data["patterns"].items()
+                         if i["status"] == "DEAD"
+                         and any(d["class"] == "prod" for d in i["definitions"])]
+            all_dead = [n for n, i in data["patterns"].items()
+                        if i["status"] == "DEAD"]
+            dupes = [n for n, i in data["patterns"].items() if i["duplicate"]]
+            if len(prod_dead) > PROD_DEAD_BASELINE:
+                warns.append(f"DEAD-паттерны в прод-замыкании: {len(prod_dead)} "
+                              f"(базлайн {PROD_DEAD_BASELINE}): {sorted(prod_dead)[:6]}")
+            else:
+                print(f"OK retire prod-dead: {len(prod_dead)} (базлайн {PROD_DEAD_BASELINE})")
+            if len(all_dead) > ALL_DEAD_BASELINE:
+                warns.append(f"все DEAD-паттерны: {len(all_dead)} "
+                              f"(базлайн {ALL_DEAD_BASELINE}) — похоронный долг растёт")
+            else:
+                print(f"OK retire all-dead: {len(all_dead)} (базлайн {ALL_DEAD_BASELINE})")
+            if len(dupes) > DUPES_BASELINE:
+                warns.append(f"дубли определений: {len(dupes)} "
+                              f"(базлайн {DUPES_BASELINE}): {sorted(dupes)[:6]}")
+            else:
+                print(f"OK retire dupes: {len(dupes)} (базлайн {DUPES_BASELINE})")
+        except Exception as e:  # noqa: BLE001 — ценз не роняет preflight
+            warns.append(f"dead_pattern_registry не прошёл сам: {e}")
+    else:
+        print("SKIP retire registry: только по --retire (полный preflight; ~минуты)")
+    for w in warns:
+        print(f"WARN retire-census: {w}")
+    print("#832: ретир-ценз — WARN-режим; перевод в FAIL — решение владельца "
+          "после первой статистики")
+    return warns
 
 
 def _load_scanner():
@@ -208,7 +296,9 @@ def fix_inventory(d):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check", help="все дрейф-чеки; rc=1 при дрейфе")
+    ck = sub.add_parser("check", help="все дрейф-чеки; rc=1 при дрейфе")
+    ck.add_argument("--retire", action="store_true",
+                   help="#832: полный ретир-ценз (+dead_pattern_registry, ~минуты)")
     fx = sub.add_parser("fix", help="автосинк по списку FIXABLE (инвентарь §2.1/§2.4)")
     fx.add_argument("--only", default="inventory", choices=FIXABLE)
     args = ap.parse_args()
@@ -257,6 +347,8 @@ def main():
                 print(f"  - {p}")
         else:
             print("OK adr: нумерация docs/adr непрерывна, дублей нет")
+        # 4) #832: ретир-ценз — WARN, rc не меняет (до решения владельца)
+        check_retire_census(with_registry=bool(getattr(args, "retire", False)))
         if rc:
             print("PREFLIGHT DRIFT: FAIL")
         else:

@@ -47,14 +47,21 @@ else
   _warn "freshness (git fetch недоступен — офлайн; CI всё равно проверит)"
 fi
 
-# ── Этап 1: дрейфы (#824: сгенерированные блоки, счётчики, нумерация, манифест) ──
+# ── Этап 1: дрейфы (#824: сгенерированные блоки, счётчики, нумерация, манифест;
+# #832: полный прогон — с ретир-цензом: deadcall + dead_pattern_registry, WARN) ──
 if [ "$FIX" -eq 1 ]; then
   echo "── автосинк по списку (правки в worktree, дифф на ревью) ──"
   python3 scripts/preflight_drift.py fix || _fail "drift-fix"
   echo "── повторный чек после синка ──"
 fi
-if python3 scripts/preflight_drift.py check; then
-  _pass "drift (инвентарь §1/§2.1/§2.4, skills-manifest, ADR-нумерация)"
+RETIRE_ARG=""
+if [ "$FAST" -eq 0 ] && [ "$DRIFT_ONLY" -eq 0 ]; then
+  # полный preflight: ретир-ценз с registry (~минуты); fast/drift-only — только
+  # быстрая deadcall-часть (секундные режимы остаются секундными)
+  RETIRE_ARG="--retire"
+fi
+if python3 scripts/preflight_drift.py check $RETIRE_ARG; then
+  _pass "drift (инвентарь §1/§2.1/§2.4, skills-manifest, ADR-нумерация, ретир-ценз #832: WARN)"
 else
   _fail "drift (см. DRIFT-строки выше; автосинк — scripts/preflight.sh --fix)"
 fi
