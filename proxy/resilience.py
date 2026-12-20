@@ -19,6 +19,7 @@
 """
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -190,9 +191,15 @@ class QuotaTracker:
         self._cooldown = {}  # (provider, model) -> dict(until, reason, kind)
 
     def note_rate_limited(self, provider, model, body_text="", headers=None,
-                          now=None):
+                          now=None, jitter=None):
         """429 → кулдаун: Retry-After / RetryInfo > limit:0 «нет free-tier» >
-        ролловер квотного дня в таймзоне провайдера."""
+        ролловер квотного дня в таймзоне провайдера.
+        #829 PROXY-PIN-1 (п.5): к backoff-ветке добавляется случайное
+        расслоение до одного backoff-интервала (эталон hydra remote.rs):
+        параллельные ночные агенты, поймавшие 429 одновременно, возвращаются
+        к провайдеру не стадом, а расслоенно. no_tier (кэш «никогда») и
+        rollover (квотный день) — не backoff-интервалы, джиттер на них не
+        действует (граница честно зафиксирована)."""
         now = time.time() if now is None else now
         retry_after = _parse_retry_after(headers)
         if retry_after is None:
@@ -203,8 +210,13 @@ class QuotaTracker:
             until = now + _NO_TIER_COOLDOWN_S
             kind, reason = "no_tier", "limit:0 — модель не offered (кэш «никогда»)"
         elif retry_after is not None and retry_after > 0:
-            until = now + float(retry_after)
-            kind, reason = "retry_after", f"Retry-After {retry_after}s"
+            base = float(retry_after)
+            # #829 п.5: джиттер до одного backoff-интервала; frac — случайная
+            # доля [0, 1) (random по умолчанию; тесты подают детерминированную).
+            frac = jitter() if callable(jitter) else random.random()
+            until = now + base + base * frac
+            kind = "retry_after"
+            reason = f"Retry-After {base}s" + (f" +jitter {frac:.2f}" if frac > 0 else "")
         else:
             until = next_rollover(provider, now)
             kind = "rollover"
@@ -342,7 +354,8 @@ def quota_status(now=None):
     return _quota.status(now=now)
 
 
-def note_rate_limited(provider, model, body_text="", headers=None, now=None):
-    """Модульный враппер QuotaTracker.note_rate_limited (для providers.py)."""
+def note_rate_limited(provider, model, body_text="", headers=None, now=None, jitter=None):
+    """Модульный враппер QuotaTracker.note_rate_limited (для providers.py).
+    #829 п.5: jitter — детерминированная подача в тестах, random по умолчанию."""
     return _quota.note_rate_limited(provider, model, body_text=body_text,
-                                    headers=headers, now=now)
+                                    headers=headers, now=now, jitter=jitter)

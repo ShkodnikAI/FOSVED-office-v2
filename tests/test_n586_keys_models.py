@@ -129,12 +129,17 @@ def test_a2_split_explicit_model():
 
 
 def test_a2_explicit_model_passes_without_prefix(monkeypatch):
-    """Явная форма уходит провайдеру без префикса «провайдер:»."""
+    """Явная форма уходит провайдеру без префикса «провайдер:».
+    #829: модель должна быть в пине маршрута — разрешаем qwen3-max пином."""
     calls = []
     monkeypatch.setattr(providers, "_call_single_provider",
                         lambda p, m, msgs, **kw: calls.append((p, m)) or {"reply": "ok", "provider": p, "model": m})
+    import proxy.route_pins as _rp
+    monkeypatch.setattr(_rp, "allowed_models_for",
+                        lambda dept, now=None: {"qwen3-max"})
     res = providers._call_llm_impl("lz", [{"role": "user", "content": "t"}], model_override="qwen:qwen3-max")
     assert res["reply"] == "ok"
+    # явная форма: к провайдеру уходит модель БЕЗ префикса «qwen:»
     assert calls == [("qwen", "qwen3-max")]
 
 
