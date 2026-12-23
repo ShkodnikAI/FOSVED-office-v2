@@ -38,3 +38,48 @@ def test_every_env_read_is_in_census():
         "mlog читает переменные, не разрешённые переписью ALLOWLIST_CENSUS в entrypoint.sh "
         "(на проде — ENV_NOT_PERMITTED): " + ", ".join(f"{n} ({loc})" for n, loc in sorted(missing.items()))
     )
+
+
+def _read_team_env_count_names():
+    """Литеральные места TeamEnvCount("NAME", ...) — второй путь чтения env.
+
+    Инцидент 2026-12-23: TeamEnvCount читает env_or(<переменная>, "") —
+    литеральный ценз env("NAME") его не видит (слепая зона). Проверяем
+    литеральные места вызовов TeamEnvCount напрямую. Test-блоки
+    (test "..." { ... }) исключаются: в них живут фикстуры вида
+    TEAM_UNSET_VAR_FOR_TEST, в прод-хендлерах они не читаются.
+    """
+    names = {}
+    files = [ROOT / "app.mlog"] + sorted((ROOT / "dept").glob("*.mlog"))
+    for f in files:
+        in_test, depth = False, 0
+        for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = line.strip()
+            if in_test:
+                depth += stripped.count("{") - stripped.count("}")
+                if depth <= 0:
+                    in_test = False
+                continue
+            if stripped.startswith('test "') and "{" in stripped:
+                in_test = True
+                depth = stripped.count("{") - stripped.count("}")
+                if depth <= 0:
+                    in_test = False
+                continue
+            if stripped.startswith("//"):
+                continue
+            for m in re.finditer(r'TeamEnvCount\("([A-Z0-9_]+)"', line):
+                names.setdefault(m.group(1), f"{f.relative_to(ROOT)}:{i}")
+    return names
+
+
+def test_team_env_count_literal_sites_in_census():
+    census = _census()
+    missing = {n: loc for n, loc in _read_team_env_count_names().items()
+               if n not in census}
+    assert not missing, (
+        "TeamEnvCount читает переменные через env_or(<переменная>), не покрытые "
+        "переписью ALLOWLIST_CENSUS в entrypoint.sh (на проде — "
+        "ENV_NOT_PERMITTED, env_or не спасает): "
+        + ", ".join(f"{n} ({loc})" for n, loc in sorted(missing.items()))
+    )
