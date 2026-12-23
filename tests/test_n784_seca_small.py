@@ -242,8 +242,11 @@ class BaselineTightened(unittest.TestCase):
         # +2 llm_verifier-egress (ранее за окном). Ребейзлайн
         # BASELINE_app_mlog.txt + наряд #804 (фикc-волна 0.41.x).
         # волна 4 #804 (12.12): UD 118->0, UE 2->0; остаток 8 = PII 5 +
-        # SINK 3 (артефакты #801, ст.3-оценка: №1032 статику не чистит)
-        self.assertEqual(total, 8, "TOTAL = 8 после волны 4 #804 (0.41.0)")
+        # SINK 3 (артефакты #801, ст.3-оценка: №1032 статику не чистит).
+        # Переход 0.43.0 (#851): 8 -> 0 — остаток #801 снят САМИМ ДВИЖКОМ
+        # (№1140 CLASS 1 loopback-мост + CLASS 2 SQL-шаблонные маркеры;
+        # решение владельца 22.12 в #801), эталон ужесточён.
+        self.assertEqual(total, 0, "TOTAL = 0 после №1140 на 0.43.0 (#851)")
 
     def test_untrusted_egress_tightened(self):
         # ст.4b-3: 6 -> 0; окно 0.41.0: 0 -> 2 (llm_verifier-egress);
@@ -252,16 +255,21 @@ class BaselineTightened(unittest.TestCase):
 
     def test_pii_egress_artifact_class(self):
         # ст.4b-2 (#784): PII 38 -> 5 — весь функциональный сток вымыт;
-        # остаток = артефактный класс call_python-моста (тикет #801):
+        # остаток 5 = артефактный класс call_python-моста (тикет #801):
         # SetSecret, GetSecret, ForgeMirror, ForgePreviewUp, _RunInScratch —
         # секрет легитимно пересекает loopback-мост к python-шифровальщику,
-        # мойки метку секретных значений не чистят. Рост числа = регресс
-        # (новый непомытый сток), <5 = проверить снятие артефактов #801.
-        self.assertEqual(self._fam("PII_EGRESS"), 5)
+        # мойки метку секретных значений не чистят.
+        # Переход 0.43.0 (#851): остаток 5 снят движком — №1140 CLASS 1
+        # (http-сток с литеральным loopback-адресом = in-process лейн,
+        # сетевые классы не применяются; решение владельца 22.12 в #801).
+        self.assertEqual(self._fam("PII_EGRESS"), 0)
 
     def test_sink_clearance(self):
-        # без изменений через все окна: 3 = InitDB-класс (артефакт #801)
-        self.assertEqual(self._fam("SINK_CLEARANCE"), 3)
+        # Переход 0.43.0 (#851): 3 -> 0 — InitDB-класс (артефакт #801,
+        # «секрет»-словарь в DDL-литералах) снят №1140 CLASS 2 (голая строка
+        # на SQL-шаблонной позиции = trusted template; wording-маркеры судят
+        # данные, не DDL-словарь).
+        self.assertEqual(self._fam("SINK_CLEARANCE"), 0)
         # волна 4 #804 (12.12): UD 118 -> 0 — serve-гейт №523 GREEN
         self.assertEqual(self._fam("UNTRUSTED_DECISION"), 0)
 
