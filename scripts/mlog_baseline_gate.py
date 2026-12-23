@@ -33,7 +33,7 @@ MLOG = os.environ.get("MLOG_BIN") or os.path.join(REPO, "bin", "mlog")
 APP = os.path.join(REPO, "app.mlog")
 DEFAULT_BASELINE = os.path.join(REPO, "docs", "office", "BASELINE_app_mlog.txt")
 
-MUTATION_MARKER = "Паспорт 1234 567890"  # словарь literal_confidentiality (semantic.rs, ADR-0161 §3)
+MUTATION_MARKER = "Паспорт 1234 567890"  # словарь literal_confidentiality (semantic.rs, ADR-0161 §3); ретирован как канарейка №1140 (см. selftest)
 
 ERR_BLOCK_RE = re.compile(r"^(\d+) errors:")
 WARN_BLOCK_RE = re.compile(r"^(\d+) warnings:")
@@ -177,15 +177,26 @@ def gate(check_text, baseline_path):
 
 
 def selftest():
-    """Мутация (наряд #633 «сделано, когда»): ПДн-литерал в db_execute -> гейт ОБЯЗАН краснеть."""
+    """Мутация (наряд #633 «сделано, когда»): неконстантный SQL в db_execute -> гейт ОБЯЗАН краснеть.
+
+    Канарейка-0 (ПДн-литерал ВНУТРЬ CREATE TABLE DDL; на 0.38.x–0.42.0 ловилась
+    как SINK_CLEARANCE по wording-правилу ADR-0161 §3) ретирована переходом
+    0.43.0: голая строка на SQL-шаблонной позиции (SQL_ARG_POSITIONS, №831 SSOT)
+    — trusted template, wording-маркеры судят ДАННЫЕ, а не DDL-словарь
+    (№1140 CLASS 2; решение владельца 22.12, офисное #801). Пробы перехода #851:
+    ПДн-литерал в data-позиции — 0 находок; literal+literal — константа-фолд,
+    0 находок. Новая канарейка — fail-closed negative №1140 «all unchanged»:
+    derived SQL (конкат с переменной dept) обязан давать SQL_DYNAMIC — новое
+    семейство против BASELINE, гейт красный.
+    """
     src = open(APP, encoding="utf-8").read()
-    target = 'db_execute("CREATE TABLE IF NOT EXISTS dialog_history (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, role TEXT, dept TEXT, content TEXT, '
+    target = "db_execute(\"CREATE TABLE IF NOT EXISTS dialog_history (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, role TEXT, dept TEXT, content TEXT, created_at TEXT DEFAULT (datetime('now')))\")"
     if target not in src:
         print("SELFTEST INCONCLUSIVE: якорная строка InitDB/dialog_history не найдена — app.mlog изменился, обнови selftest")
         return 2
     mutated = src.replace(
         target,
-        target + f"owner_doc TEXT DEFAULT '{MUTATION_MARKER}', ",
+        target[:-2] + '" + dept)',
         1,
     )
     tmp_path = os.path.join(REPO, ".n633_mutation_tmp.mlog")
@@ -196,7 +207,7 @@ def selftest():
         text = run_check(tmp_path, tmp_path)
         rc = gate(text, baseline_path)
         if rc != 0:
-            print("SELFTEST OK: мутация (ПДн-литерал в db_execute) поймана — гейт красный, как требует наряд #633")
+            print("SELFTEST OK: мутация (derived SQL в db_execute -> SQL_DYNAMIC) поймана — гейт красный, как требует наряд #633")
             return 0
         print("SELFTEST FAIL: мутация НЕ поймана — гейт пропустил новую содержательную находку")
         return 1
