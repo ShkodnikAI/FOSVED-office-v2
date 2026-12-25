@@ -62,12 +62,9 @@ if [ ! -f "$DB_FILE" ] || ! python3 -c "import sqlite3; c=sqlite3.connect('$DB_F
   fi
 fi
 
-if [ ! -f data/memory.db ]; then
-  echo "--- Seeding FosvedMemory ---"
-  python3 scripts/seed_memory.py data/memory.db 2>/dev/null || echo "seed_memory.py not found — memory.db will be created on first use"
-fi
-
-python3 scripts/migrate_schema.py "${DATABASE_PATH:-./data}/fosved.db" 2>/dev/null || echo "migrate_schema.py not found — skipping schema migration"
+# NB: блоки seed_memory/migrate_schema удалены (наряд фазы 0 ночи 25.12):
+# файлы никогда не существовали в git — каждый старт честно падал в фолбэк
+# «not found — skipping». memory.db создаётся на первом использовании.
 
 # ── Startup backup (FO-001) ─────────────────────────────────────────────────
 # Create a backup at startup so we always have a recent snapshot.
