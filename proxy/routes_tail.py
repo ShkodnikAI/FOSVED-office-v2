@@ -2599,8 +2599,12 @@ def _golden_evals_impl(dept_list):
         # (прод 21.10: yana 0.54 (было 0.54) приходила как «❌ Регрессия»).
         # #856: avg по отвеченным; avg None — все задачи отказали
         # (инфраструктура): качество не измерялось, «ниже порога» это не.
-        avg = summary["avg_score"]
-        refused_all = summary["tasks_total"] > 0 and summary["refused"] == summary["tasks_total"]
+        # Ключи read через .get(): тесты-моки (n588/n706) подсовывают
+        # своды старой формы без refused/tasks_total.
+        avg = summary.get("avg_score")
+        total_n = summary.get("tasks_total", len(summary.get("results", [])))
+        refused_n = summary.get("refused", 0)
+        refused_all = bool(total_n) and refused_n >= total_n
         below_threshold = bool(avg is not None and avg < _GOLDEN_MIN_SCORE)
         dropped = bool(prev is not None and avg is not None and (prev - avg) >= _GOLDEN_REGRESSION_DROP)
         summary["below_threshold"] = below_threshold
@@ -2636,12 +2640,13 @@ def _golden_evals_impl(dept_list):
                 lines.append(f"Прогон упал: {s['dept']} — {s['error']}")
                 continue
             prev_txt = f" (было {s['previous_avg']:.2f})" if s.get("previous_avg") is not None else ""
+            total_txt = s.get("tasks_total", s.get("refused", 0))
             ref_txt = ""
             if s.get("refused"):
-                ref_txt = f", отказано провайдером: {s['refused']}/{s['tasks_total']} (исключены из среднего)"
+                ref_txt = f", отказано провайдером: {s['refused']}/{total_txt} (исключены из среднего)"
             if s.get("refused_all"):
                 # #856: все задачи отказали — это инфраструктура, не качество
-                lines.append(f"🚪 Инфраструктура: {s['dept']} — все {s['tasks_total']} задач отказали (провайдеры), качество не измерялось")
+                lines.append(f"🚪 Инфраструктура: {s['dept']} — все {total_txt} задач отказали (провайдеры), качество не измерялось")
             elif s.get("regression"):
                 lines.append(f"❌ Регрессия: {s['dept']} {s['avg_score']:.2f}{prev_txt}{ref_txt}, проваленных задач: {s['failed']}")
             else:
