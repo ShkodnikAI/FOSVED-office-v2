@@ -2442,7 +2442,15 @@ def _golden_format_score(task, reply):
     return (passed / total) if total else 1.0
 
 def _golden_run_dept(dept, tasks):
-    """Прогнать golden-набор одного департамента. Возвращает сводку."""
+    """Прогнать golden-набор одного департамента. Возвращает сводку.
+
+    #856: отказ провайдера (исключение call_llm или заглушка «[Oshibka]») —
+    не ответ модели. Задача помечается refused=True, score=None и
+    исключается из знаменателя avg_score: combo-цепь call_llm к этому
+    моменту уже отработала всех провайдеров (circuit breaker + legacy
+    fallback), и rateLimit всей цепи раньше читался как «качество 0.0»
+    (прод 25.12: yana 0.52 на фоне 30% отказов). avg_score считается
+    только по отвеченным; отказы — отдельными счётчиками refused/failed."""
     results = []
     for task in tasks:
         tid, q = task.get("id", "?"), task.get("input", "")
@@ -2458,8 +2466,9 @@ def _golden_run_dept(dept, tasks):
             reply, provider, model, llm_failed = "", None, None, True
         latency_ms = round((time.monotonic() - t0) * 1000)
 
-        if llm_failed or reply.startswith("[Oshibka]"):
-            fmt_score, ver_score = 0.0, None
+        refused = llm_failed or str(reply).startswith("[Oshibka]")
+        if refused:
+            fmt_score, ver_score, score = 0.0, None, None
         else:
             fmt_score = _golden_format_score(task, reply)
             ver_score = None
@@ -2471,21 +2480,23 @@ def _golden_run_dept(dept, tasks):
             except Exception as e:
                 _log_error(f"golden: verifier failed {dept}/{tid}: {e}",
                            source="golden_evals", dept=dept, kind="verifier")
-
-        score = round(fmt_score if ver_score is None else (0.5 * fmt_score + 0.5 * ver_score), 3)
+            score = round(fmt_score if ver_score is None else (0.5 * fmt_score + 0.5 * ver_score), 3)
         results.append({
-            "task": tid, "score": score, "format_score": round(fmt_score, 3),
+            "task": tid, "score": score, "refused": refused,
+            "format_score": round(fmt_score, 3),
             "verifier_score": round(ver_score, 3) if ver_score is not None else None,
             "latency_ms": latency_ms, "llm_failed": llm_failed,
         })
-        # FO-004: скор задачи в трейсах (тренд виден в /traces)
+        # FO-004: скор задачи в трейсах (тренд виден в /traces); refused-задачи
+        # идут с score=null + refused=true — виден провайдер отказа
         try:
             _write_llm_trace({
                 "trace_id": uuid.uuid4().hex[:16],
                 "trace_type": "golden_eval",
                 "time": datetime.utcnow().isoformat(),
                 "dept": dept, "task": tid,
-                "score": score, "format_score": round(fmt_score, 3),
+                "score": score, "refused": refused,
+                "format_score": round(fmt_score, 3),
                 "verifier_score": round(ver_score, 3) if ver_score is not None else None,
                 "latency_ms": latency_ms,
                 "provider": provider, "model": model,
@@ -2493,13 +2504,17 @@ def _golden_run_dept(dept, tasks):
         except Exception as e:
             log.debug(f"golden trace write failed (non-fatal): {e}")
 
-    scores = [r["score"] for r in results] or [0.0]
+    answered = [r for r in results if not r["refused"]]
+    refused_n = len(results) - len(answered)
+    scores = [r["score"] for r in answered]
     return {
         "dept": dept,
-        "avg_score": round(sum(scores) / len(scores), 3),
-        "min_score": min(scores),
+        "avg_score": round(sum(scores) / len(scores), 3) if scores else None,
+        "min_score": min(scores) if scores else None,
         "tasks_total": len(results),
-        "failed": sum(1 for r in results if r["llm_failed"]),
+        "answered": len(answered),
+        "refused": refused_n,
+        "failed": refused_n,  # совместимость старых читателей отчёта
         "results": results,
     }
 
@@ -2582,19 +2597,33 @@ def _golden_evals_impl(dept_list):
         summary["previous_avg"] = prev
         # №588 B.3: причины раздельно — «ниже порога 0.6» НЕ «регрессия»
         # (прод 21.10: yana 0.54 (было 0.54) приходила как «❌ Регрессия»).
-        below_threshold = bool(summary["avg_score"] < _GOLDEN_MIN_SCORE)
-        dropped = bool(prev is not None and (prev - summary["avg_score"]) >= _GOLDEN_REGRESSION_DROP)
+        # #856: avg по отвеченным; avg None — все задачи отказали
+        # (инфраструктура): качество не измерялось, «ниже порога» это не.
+        # Ключи read через .get(): тесты-моки (n588/n706) подсовывают
+        # своды старой формы без refused/tasks_total.
+        avg = summary.get("avg_score")
+        total_n = summary.get("tasks_total", len(summary.get("results", [])))
+        refused_n = summary.get("refused", 0)
+        refused_all = bool(total_n) and refused_n >= total_n
+        below_threshold = bool(avg is not None and avg < _GOLDEN_MIN_SCORE)
+        dropped = bool(prev is not None and avg is not None and (prev - avg) >= _GOLDEN_REGRESSION_DROP)
         summary["below_threshold"] = below_threshold
         summary["regression"] = dropped
-        summary["needs_attention"] = bool(below_threshold or dropped)
-        # Тренд: dept_metrics (screen FO-011, morning brief)
-        try:
-            _query("INSERT INTO dept_metrics (dept,metric_name,metric_value,period,created_at) VALUES (?,?,?,?,?)",
-                   (dept, "golden_eval_avg", str(summary["avg_score"]),
-                    datetime.utcnow().isoformat()[:10], datetime.utcnow().isoformat()))
-        except Exception as e:
-            _log_error(f"golden: dept_metrics insert failed {dept}: {e}",
-                       source="golden_evals", dept=dept, kind="metrics_loss")
+        summary["refused_all"] = refused_all
+        summary["needs_attention"] = bool(below_threshold or dropped or refused_all)
+        # Тренд: dept_metrics (screen FO-011, morning brief) — только при
+        # измеримом качестве: «None» в тренде ломает сравнения брифа
+        if avg is not None:
+            try:
+                _query("INSERT INTO dept_metrics (dept,metric_name,metric_value,period,created_at) VALUES (?,?,?,?,?)",
+                       (dept, "golden_eval_avg", str(summary["avg_score"]),
+                        datetime.utcnow().isoformat()[:10], datetime.utcnow().isoformat()))
+            except Exception as e:
+                _log_error(f"golden: dept_metrics insert failed {dept}: {e}",
+                           source="golden_evals", dept=dept, kind="metrics_loss")
+        else:
+            _log_error(f"golden: {dept} — все {summary['tasks_total']} задач отказали (провайдеры), тренд не пишется",
+                       source="golden_evals", dept=dept, kind="golden_refused_all")
         if summary["needs_attention"]:
             alerts.append(summary)
         results.append(summary)
@@ -2611,11 +2640,19 @@ def _golden_evals_impl(dept_list):
                 lines.append(f"Прогон упал: {s['dept']} — {s['error']}")
                 continue
             prev_txt = f" (было {s['previous_avg']:.2f})" if s.get("previous_avg") is not None else ""
-            if s.get("regression"):
-                lines.append(f"❌ Регрессия: {s['dept']} {s['avg_score']:.2f}{prev_txt}, проваленных задач: {s['failed']}")
+            total_txt = s.get("tasks_total", s.get("refused", 0))
+            ref_txt = ""
+            if s.get("refused"):
+                ref_txt = f", отказано провайдером: {s['refused']}/{total_txt} (исключены из среднего)"
+            if s.get("refused_all"):
+                # #856: все задачи отказали — это инфраструктура, не качество
+                lines.append(f"🚪 Инфраструктура: {s['dept']} — все {total_txt} задач отказали (провайдеры), качество не измерялось")
+            elif s.get("regression"):
+                lines.append(f"❌ Регрессия: {s['dept']} {s['avg_score']:.2f}{prev_txt}{ref_txt}, проваленных задач: {s['failed']}")
             else:
-                lines.append(f"⚠️ Качество ниже порога: {s['dept']} {s['avg_score']:.2f} (порог {_GOLDEN_MIN_SCORE:.2f}){prev_txt}, проваленных задач: {s['failed']}")
-            worst = min(s["results"], key=lambda r: r["score"]) if s["results"] else None
+                lines.append(f"⚠️ Качество ниже порога: {s['dept']} {s['avg_score']:.2f} (порог {_GOLDEN_MIN_SCORE:.2f}){prev_txt}{ref_txt}, проваленных задач: {s['failed']}")
+            scored = [r for r in s.get("results", []) if r.get("score") is not None]
+            worst = min(scored, key=lambda r: r["score"]) if scored else None
             if worst:
                 lines.append(f"  худшая: {worst['task']} = {worst['score']:.2f}")
         alert_text = "Алерт качества департаментов (golden evals):\n" + "\n".join(lines)
@@ -2630,8 +2667,9 @@ def _golden_evals_impl(dept_list):
     totals = {
         "depts": len(results),
         "regressions": len(alerts),
-        "avg_all": round(sum(r["avg_score"] for r in results if "avg_score" in r) /
-                         max(1, sum(1 for r in results if "avg_score" in r)), 3),
+        # #856: avg None (все отказали) не роняет среднее по департаментам
+        "avg_all": round(sum(r["avg_score"] for r in results if r.get("avg_score") is not None) /
+                         max(1, sum(1 for r in results if r.get("avg_score") is not None)), 3),
     }
     _log_audit("golden_evals", {"totals": totals, "alerts": [s["dept"] for s in alerts]}, "quality")
     return {"status": "ok", "totals": totals, "thresholds": {
