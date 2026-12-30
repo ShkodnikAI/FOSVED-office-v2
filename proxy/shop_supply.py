@@ -51,6 +51,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -74,6 +75,15 @@ TASK_TYPE_SEARCH = "search"
 # #741 MON-5 B.1: тип задания «забрать посты канала» (Telegram t.me/s —
 # запасной путь с домашнего IP; TikTok — только через снабженца)
 TASK_TYPE_FETCH_CHANNEL = "fetch_channel"
+# #858 A.3: тип задания «ценовой дозор» — позиция → пакет источников;
+# снабженец ходит по каждому URL (домашний IP — факт #421/пилот 26.12:
+# белорусские источники из датацентровых IP режутся) и возвращает
+# offers[] (формат раздела 4 не меняется) + sources[] — исходы каждого
+# источника; каждый исход → журнал shop_price_journal (A.1).
+TASK_TYPE_PRICE_WATCH = "price_watch"
+# Платформа-метка задания price_watch (не в SUPPLY_AGENT_PLATFORMS:
+# интерсекция с supply_platforms гейтит только поиск-задания)
+PRICE_WATCH_PLATFORM = "price_watch"
 
 # Статусы очереди: pending → dispatched → done | failed.
 STATUS_PENDING = "pending"
@@ -228,6 +238,10 @@ def _assign_wave(product_id):
     Открытая = у товара есть pending/dispatched (задания одного такта
     ensure_product/вотча сшиваются в одну волну → одно сообщение).
     Всё закрыто → новая волна uuid4 + строка в реестре волн.
+
+    #858 A.3: product_id может быть None (позиция ценового дозора без
+    товара) — каждый прогон получает свою волну (SQL-сравнение с NULL
+    не находит открытых волн товара — ожидаемо).
     """
     from proxy.core import _query
     ensure_schema()
@@ -235,12 +249,13 @@ def _assign_wave(product_id):
         "SELECT wave_id FROM shop_supply_queue WHERE product_id=? "
         "AND status IN (?, ?) AND wave_id IS NOT NULL "
         "ORDER BY rowid DESC LIMIT 1",
-        (int(product_id), STATUS_PENDING, STATUS_DISPATCHED), fetch=True)
+        (int(product_id) if product_id is not None else None,
+         STATUS_PENDING, STATUS_DISPATCHED), fetch=True)
     if rows and rows[0]["wave_id"]:
         return rows[0]["wave_id"]
     wave_id = str(uuid.uuid4())
     _query("INSERT INTO shop_supply_waves (wave_id, product_id) VALUES (?, ?)",
-           (wave_id, int(product_id)))
+           (wave_id, int(product_id) if product_id is not None else None))
     return wave_id
 
 
@@ -317,6 +332,159 @@ def enqueue_fetch_channel(platform: str, url: str, channel_id: str = ""):
     return task_id
 
 
+def enqueue_price_watch(run_id, position_id, name, source_urls, product_id=None):
+    """#858 A.3: задание «ценовой дозор» — позиция → пакет источников.
+
+    query несёт JSON-пакет {run_id, position_id, name, sources:[{source,
+    url}]} — снабженец получает весь пакет одним /supply/next; результат
+    приходит одним /supply/result (offers[] + sources[]). url-колонка
+    остаётся NULL (источников много — пакет в query).
+
+    Resume (наряд A.1): источники с outcome=ok в журнале этого run_id
+    не включаются в пакет (ok_sources_for_run); если все источники уже ok —
+    задание не создаётся (None, «прогон уже завершён»), дубли не плодятся.
+    product_id — опциональная связь позиции с товаром (реестр #858 A.4):
+    без него офферы не пишутся в shop_offers (product_id NOT NULL), они
+    остаются в result_json и журнале/экспорте.
+    """
+    from proxy.core import _query
+    from proxy.shop_price_journal import ok_sources_for_run
+    ensure_schema()
+    expire_stale_tasks()
+    done = ok_sources_for_run(str(run_id or ""))
+    sources = [{"source": s, "url": u}
+               for s, u in (source_urls or [])
+               if (str(s), str(u)) not in done]
+    if not sources:
+        return None
+    task_id = str(uuid.uuid4())
+    wave_id = _assign_wave(product_id)
+    package = json.dumps({"run_id": str(run_id), "position_id": str(position_id),
+                          "name": str(name or ""), "sources": sources},
+                         ensure_ascii=False)
+    _query(
+        "INSERT INTO shop_supply_queue (task_id, product_id, platform, type, "
+        "query, url, status, created_at, timeout_s, wave_id) "
+        "VALUES (?, ?, ?, ?, ?, NULL, ?, datetime('now'), ?, ?)",
+        (task_id, int(product_id) if product_id else None,
+         PRICE_WATCH_PLATFORM, TASK_TYPE_PRICE_WATCH, package,
+         STATUS_PENDING, _default_timeout_s(), wave_id))
+    _audit(f"enqueue price_watch task={task_id} run={run_id} "
+           f"position={position_id} sources={len(sources)}", STATUS_PENDING)
+    return task_id
+
+
+# Интервалы частоты прогонов позиции (реестр #858 A.4), секунды
+PRICE_WATCH_INTERVAL_S = {"daily": 86400, "weekly": 7 * 86400,
+                          "monthly": 30 * 86400}
+
+
+def price_watch_registry_path():
+    """Путь реестра позиций в репо (версионированный артефакт, как
+    data/mcp_access_registry.json #862)."""
+    from proxy.core import BASE_DIR
+    return os.path.join(str(BASE_DIR), "data", "price_watch_positions.json")
+
+
+def run_price_watch_due(registry_path=None, now=None):
+    """#858 A.4: нарезать задания ценового дозора по реестру.
+
+    Системность («встраивай в системный процесс», слово владельца 26.12):
+    нарезка вызывается из /cron/price-watch-run (слот scheduler) и честно
+    НЕ ставит ни одного задания до вердиктов владельца — позиция идёт в
+    прогон только при approved:true И всех утверждённых параметрах реестра
+    (params все approved:true). Срок — по частоте: в журнале нет ok-строк
+    позиции за интервал (daily/weekly/monthly); resume A.1 дописывает
+    недобранные источники в открытый run.
+
+    Возвращает {"enqueued": [{position, task_id}...], "skipped":
+    [{position, reason}...], "registry": path}. Падение реестра/журнала не
+    роняет слот (ошибка в "skipped").
+    """
+    path = registry_path or price_watch_registry_path()
+    skipped, enqueued = [], []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            reg = json.load(f)
+    except (OSError, ValueError) as e:
+        return {"enqueued": [], "skipped": [{"position": "*",
+                                             "reason": f"реестр не читается: {e}"}],
+                "registry": path}
+    params = reg.get("params") or {}
+    params_approved = all(
+        isinstance((params.get(k) or {}).get("approved"), bool)
+        and params[k]["approved"] for k in
+        ("outlier_pct", "jump_pct", "stale_days", "min_sources", "vat",
+         "price_kind", "frequency"))
+    if not params_approved:
+        skipped.append({"position": "*",
+                        "reason": "параметры реестра не утверждены владельцем "
+                                  "(approved:false — наряд #858)"})
+        return {"enqueued": [], "skipped": skipped, "registry": path}
+    from proxy.core import _query
+    from proxy.shop_price_journal import read_rows
+    now = now or datetime.now(timezone.utc)
+    for p in reg.get("positions") or []:
+        pos_id = str(p.get("position") or "")
+        if not p.get("approved"):
+            skipped.append({"position": pos_id,
+                            "reason": "позиция не утверждена владельцем"})
+            continue
+        freq = p.get("frequency") or "weekly"
+        interval = PRICE_WATCH_INTERVAL_S.get(freq, PRICE_WATCH_INTERVAL_S["weekly"])
+        ok_ts = [r.get("ts_iso") for r in read_rows(tail=10000)
+                 if r.get("position_id") == pos_id and r.get("outcome") == "ok"
+                 and r.get("ts_iso")]
+        if ok_ts:
+            try:
+                latest = max(datetime.strptime(t[:19], "%Y-%m-%dT%H:%M:%S")
+                             .replace(tzinfo=timezone.utc) for t in ok_ts)
+                if (now - latest).total_seconds() < interval:
+                    skipped.append({"position": pos_id,
+                                    "reason": f"не подошёл срок ({freq})"})
+                    continue
+            except ValueError:
+                pass  # битый ts в журнале — считаем срок подошедшим
+        run_id = f"pw-{now.strftime('%Y%m%dT%H%M')}-{pos_id}"
+        # дубликат-гард: открытое (pending/dispatched) задание этого run уже
+        # в очереди — двойной вызов слота в ту же минуту не плодит задания
+        # (resume A.1 фильтрует ok-источники по run, но у нового run их
+        # ещё нет — гард именно по открытым заданиям; сравнение по
+        # разобранному package.run_id — без LIKE-хрупкости к сепараторам)
+        open_pw = _query(
+            "SELECT query FROM shop_supply_queue WHERE type=? "
+            "AND status IN (?, ?)",
+            (TASK_TYPE_PRICE_WATCH, STATUS_PENDING, STATUS_DISPATCHED),
+            fetch=True) or []
+        already_open = False
+        for r in open_pw:
+            try:
+                if json.loads(r["query"] or "{}").get("run_id") == run_id:
+                    already_open = True
+                    break
+            except (ValueError, TypeError):
+                continue  # кривой пакет не роняет нарезку
+        if already_open:
+            skipped.append({"position": pos_id,
+                            "reason": "задание этого прогона уже в очереди"})
+            continue
+        # имя источника для журнала — хост URL (детерминированно, без ручных
+        # полей: реестр держит только URL — п.5 наряда всё равно за владельцем)
+        src_urls = []
+        for s in (p.get("sources") or []):
+            m = re.match(r"^https?://([^/?#]+)", str(s or ""))
+            src_urls.append((m.group(1) if m else str(s), str(s)))
+        task_id = enqueue_price_watch(
+            run_id, pos_id, p.get("name") or pos_id, src_urls,
+            product_id=p.get("product_id"))
+        if task_id:
+            enqueued.append({"position": pos_id, "task_id": task_id})
+        else:
+            skipped.append({"position": pos_id,
+                            "reason": "все источники ok (resume)"})
+    return {"enqueued": enqueued, "skipped": skipped, "registry": path}
+
+
 def expire_stale_tasks():
     """pending/dispatched без результата дольше timeout_s → failed/task_timeout.
 
@@ -328,6 +496,9 @@ def expire_stale_tasks():
     — если протухло последнее задание товара, владелец получает то же
     сообщение «Досье обновлено» с честным «задание протухло» (досье
     пересобирается тем же кодом, повторного сбора нет).
+
+    #858 A.3: протухшее price_watch — error-строки в журнал A.1 по каждому
+    источнику пакета (run виден в журнале даже когда снабженец не ответил).
     """
     from proxy.core import _query
     ensure_schema()
@@ -337,11 +508,22 @@ def expire_stale_tasks():
         "  '+' || CAST(timeout_s AS TEXT) || ' seconds') <= datetime('now')")
     stale = _query("SELECT wave_id FROM shop_supply_queue " + stale_sql,
                    (STATUS_PENDING, STATUS_DISPATCHED), fetch=True) or []
+    stale_pw = _query(
+        "SELECT task_id, query FROM shop_supply_queue "
+        + stale_sql + " AND type=?",
+        (STATUS_PENDING, STATUS_DISPATCHED, TASK_TYPE_PRICE_WATCH),
+        fetch=True) or []
     _query(
         "UPDATE shop_supply_queue SET status=?, kind='task_timeout', "
         "error=COALESCE(error, 'задание протухло без результата (timeout_s)') "
         + stale_sql,
         (STATUS_FAILED, STATUS_PENDING, STATUS_DISPATCHED))
+    for t in stale_pw:
+        try:
+            _journal_price_watch_timeout(t["task_id"], t["query"])
+        except Exception as e:  # noqa: BLE001 — протухание не роняет очередь
+            log.warning("supply: price_watch %s: журнал таймаута не записан: %s",
+                        t["task_id"], e)
     for wave_id in dict.fromkeys(r["wave_id"] for r in stale if r["wave_id"]):
         try:
             notify_wave_if_complete(wave_id)
@@ -390,6 +572,121 @@ def dequeue_next_task():
         }
 
 
+def _journal_price_watch_timeout(task_id, query):
+    """#858 A.3: протухшее price_watch → error-строки журнала по источникам
+    пакета (reason=task_timeout). run/position — из пакета задания.
+    Падение журнала не роняет expire (вызывается под try).
+    """
+    from proxy.core import _query
+    from proxy.shop_price_journal import append_run_rows
+    try:
+        package = json.loads(query or "{}")
+    except (ValueError, TypeError):
+        package = {}
+    sources = package.get("sources") or []
+    rows = [{"run_id": package.get("run_id", ""),
+             "position_id": package.get("position_id", ""),
+             "source": s.get("source", ""), "url": s.get("url", ""),
+             "outcome": "error", "reason": "task_timeout",
+             "offers_count": 0}
+            for s in sources if isinstance(s, dict)]
+    if rows:
+        append_run_rows(rows)
+        _audit(f"price_watch timeout journal task={task_id} rows={len(rows)}",
+               "task_timeout")
+
+
+def _apply_price_watch_result(task, payload):
+    """#858 A.3: приём результата price_watch.
+
+    Провода CONTRACT.md не меняются: ok:true + offers[] — раздел 4 как у
+    search; sources[] — исходы источников (расширение наряда #858), каждый
+    исход → строка журнала A.1 (секрет-гейт внутри журнала). Офферы
+    позиций с product_id пишутся тем же _persist_offers (группировка по
+    offer.platform — пакет содержит несколько источников); позиция без
+    товара — офферы остаются в result_json (shop_offers.product_id
+    NOT NULL — честно не пишем, экспорт моста берёт их из result_json).
+    Валидация sources и offers ДО записи: кривой батч не оставляет
+    полужурнала (resume не получит ложных ok-исходов).
+    """
+    from proxy.core import _query
+    from proxy.shop_price_journal import append_run_rows
+    ok = bool(payload.get("ok"))
+    kind = payload.get("kind")
+    error = None if ok else str(payload.get("error") or "")
+    offers_saved = 0
+    journal_written = 0
+    try:
+        package = json.loads(task["query"] or "{}")
+    except (ValueError, TypeError):
+        package = {}
+    run_id = str(payload.get("run_id") or package.get("run_id") or "")
+    position_id = str(payload.get("position_id")
+                      or package.get("position_id") or "")
+    sources = payload.get("sources")
+    offers = payload.get("offers")
+    if ok:
+        if not isinstance(sources, list) or not sources:
+            ok = False
+            kind = "result_format"
+            error = ("ok:true без sources[] — исходы источников "
+                     "обязательны (наряд #858 A.3)")
+        else:
+            bad = [i for i, s in enumerate(sources)
+                   if not isinstance(s, dict)
+                   or not str(s.get("source") or "").strip()
+                   or not str(s.get("url") or "").strip()]
+            if bad:
+                ok = False
+                kind = "result_format"
+                error = (f"sources {bad} без source/url — "
+                         "формат наряда #858 нарушен")
+            elif isinstance(offers, list) and offers:
+                bad_offers = [i for i, o in enumerate(offers)
+                              if not isinstance(o, dict)
+                              or not str(o.get("platform_code") or "").strip()
+                              or not str(o.get("url") or "").strip()]
+                if bad_offers:
+                    ok = False
+                    kind = "result_format"
+                    error = (f"офферы {bad_offers} без platform_code/url — "
+                             "формат раздела 4 контракта нарушен")
+    if ok:
+        rows = [{**s, "run_id": run_id, "position_id": position_id}
+                for s in sources]
+        jres = append_run_rows(rows)
+        journal_written = jres["written"]
+        if isinstance(offers, list) and offers and task.get("product_id"):
+            from proxy.shop_collectors import _persist_offers
+            groups = {}
+            for o in offers:
+                groups.setdefault(str(o.get("platform") or task["platform"]),
+                                  []).append(o)
+            for plat, group in groups.items():
+                n, _hist = _persist_offers(int(task["product_id"]), plat,
+                                           group)
+                offers_saved += n
+    result_json = json.dumps(payload, ensure_ascii=False)
+    _query(
+        "UPDATE shop_supply_queue SET status=?, result_json=?, kind=?, "
+        "error=? WHERE task_id=?",
+        (STATUS_DONE if ok else STATUS_FAILED, result_json, kind, error,
+         task["task_id"]))
+    _audit(f"result price_watch task={task['task_id']} run={run_id} "
+           f"position={position_id} ok={ok} kind={kind} "
+           f"journal_rows={journal_written} offers_saved={offers_saved}",
+           STATUS_DONE if ok else (kind or STATUS_FAILED))
+    if task.get("wave_id"):
+        try:
+            notify_wave_if_complete(task["wave_id"])
+        except Exception as e:  # noqa: BLE001 — нотификация не роняет приём
+            log.warning("supply: волна %s: notify после result упал: %s",
+                        task["wave_id"], e)
+    return {"applied": True, "ok": ok, "offers_saved": offers_saved,
+            "journal_written": journal_written, "kind": kind,
+            "error": error}
+
+
 def apply_supply_result(task_id, payload):
     """Применить результат снабженца. Возвращает dict приёма.
 
@@ -424,6 +721,9 @@ def apply_supply_result(task_id, payload):
     posts_saved = 0
     # ── #741 B.2: fetch_channel — посты пишутся в lz_channel_posts тем же
     # кодом, что A.1 (store_posts: INSERT OR IGNORE, дедуп UNIQUE) ──
+    if task["type"] == TASK_TYPE_PRICE_WATCH:
+        # #858 A.3: ценовой дозор — свой приём (журнал A.1 + офферы)
+        return _apply_price_watch_result(task, payload)
     if task["type"] == TASK_TYPE_FETCH_CHANNEL:
         if ok:
             posts = payload.get("posts")
@@ -587,18 +887,27 @@ def notify_wave_if_complete(wave_id):
                        "WHERE wave_id=?", (wave_id,), fetch=True)
         if not wrows or wrows[0]["notified"]:
             return None
-        product_id = int(wrows[0]["product_id"])
-        open_rows = _query(
-            "SELECT COUNT(*) AS c FROM shop_supply_queue WHERE product_id=? "
-            "AND status IN (?, ?)",
-            (product_id, STATUS_PENDING, STATUS_DISPATCHED), fetch=True)
+        product_id = wrows[0]["product_id"]
+        if product_id is None:
+            # #858 A.3: волна price_watch без товара — открытые задания
+            # считаются ПО ВОЛНЕ (product_id NULL в SQL-сравнении не участвует)
+            open_rows = _query(
+                "SELECT COUNT(*) AS c FROM shop_supply_queue WHERE wave_id=? "
+                "AND status IN (?, ?)",
+                (wave_id, STATUS_PENDING, STATUS_DISPATCHED), fetch=True)
+        else:
+            open_rows = _query(
+                "SELECT COUNT(*) AS c FROM shop_supply_queue WHERE product_id=? "
+                "AND status IN (?, ?)",
+                (int(product_id), STATUS_PENDING, STATUS_DISPATCHED), fetch=True)
         if open_rows and int(open_rows[0]["c"] or 0) > 0:
             return None
         _query("UPDATE shop_supply_waves SET notified=1 WHERE wave_id=?", (wave_id,))
     # вне замка: сборка и отправка (падение — в лог, флаг уже стоит:
     # ровно одно сообщение на волну, сбой доставки виден в логе)
     try:
-        text = _build_wave_message(wave_id, product_id)
+        text = _build_wave_message(wave_id,
+                                   int(product_id) if product_id is not None else None)
     except Exception as e:  # noqa: BLE001 — не роняем вызывающий путь (result/expire/enqueue)
         log.warning("supply: волна %s: сообщение не собрано: %s", wave_id, e)
         return None
@@ -609,16 +918,80 @@ def notify_wave_if_complete(wave_id):
     return wave_id
 
 
+def _pw_source_lines(payload):
+    """#858 A.3: строки исходов источников из result_json price_watch —
+    человеческой фразой (для сообщения волны)."""
+    lines = []
+    for s in payload.get("sources") or []:
+        if not isinstance(s, dict):
+            continue
+        src = str(s.get("source") or "")
+        outcome = str(s.get("outcome") or "")
+        detail = ""
+        if outcome == "ok":
+            n = int(s.get("offers_count") or 0)
+            detail = f"{n} {_plural_ru(n, 'предложение', 'предложения', 'предложений')}"
+        elif s.get("http_status"):
+            detail = f"HTTP {s['http_status']}"
+        elif s.get("reason"):
+            detail = str(s["reason"])[:80]
+        lines.append(f"· {src}: {outcome}" + (f" ({detail})" if detail else ""))
+    return lines
+
+
+def _build_price_watch_message(wave_id):
+    """#858 A.3: сообщение волны price_watch без товара — исходы источников
+    по каждой позиции волны. Досье нет (товар не связан) — честный текст
+    без ссылки; журнал назван файлом (след прогона на диске)."""
+    from proxy.core import _query
+    from proxy.shop_price_journal import JOURNAL_FILENAME
+    rows = _query(
+        "SELECT platform, status, kind, error, result_json, query "
+        "FROM shop_supply_queue WHERE wave_id=? ORDER BY rowid",
+        (wave_id,), fetch=True) or []
+    title = None
+    lines = []
+    for r in rows:
+        try:
+            package = json.loads(r["query"] or "{}")
+        except (ValueError, TypeError):
+            package = {}
+        pos = (package.get("name") or package.get("position_id")
+               or r["platform"])
+        if title is None:
+            title = f"🔍 Ценовой дозор: {pos}"
+        if r["status"] == STATUS_DONE:
+            try:
+                payload = json.loads(r["result_json"] or "{}")
+            except (ValueError, TypeError):
+                payload = {}
+            lines.extend(_pw_source_lines(payload) if payload.get("ok")
+                         else [f"· {pos}: отказ снабженца — "
+                               f"{payload.get('kind') or 'отказ'}"])
+        elif r["kind"] == "task_timeout":
+            lines.append(f"· {pos}: задание протухло без результата")
+        else:
+            lines.append(f"· {pos}: не выполнено — {r['kind'] or 'ошибка'}")
+    head = [title or "🔍 Ценовой дозор"]
+    return "\n".join(head + lines +
+                     [f"Журнал: {JOURNAL_FILENAME}"])
+
+
 def _build_wave_message(wave_id, product_id):
     """Текст «Досье обновлено»: исход по каждой площадке волны + свежее досье.
 
     Пересбор досье — тот же build_snapshot, что у /shop/product (профиль
     default, collect_details=None — повторного сбора нет, сеть не дёргается).
     Досье не собралось — исходы волны всё равно уходят, честно без ссылки.
+
+    #858 A.3: волна price_watch без товара (product_id NULL) — текст
+    «Ценовой дозор» с исходами источников, без досье.
     """
     from proxy.core import _query
+    if product_id is None:
+        return _build_price_watch_message(wave_id)
     rows = _query(
-        "SELECT platform, status, kind, error, result_json "
+        "SELECT platform, type, status, kind, error, result_json "
         "FROM shop_supply_queue WHERE wave_id=? ORDER BY rowid",
         (wave_id,), fetch=True) or []
     lines = ["📦 Досье обновлено:"]
@@ -635,7 +1008,17 @@ def _build_wave_message(wave_id, product_id):
         log.warning("supply: волна %s: досье не пересобрано: %s", wave_id, e)
     if title:
         lines = [f"📦 Досье обновлено: {title}"]
-    lines.extend(_wave_task_line(r) for r in rows)
+    for r in rows:
+        if r["type"] == TASK_TYPE_PRICE_WATCH:
+            # #858 A.3: price_watch внутри товарной волны — исходы источников
+            try:
+                payload = json.loads(r["result_json"] or "{}")
+            except (ValueError, TypeError):
+                payload = {}
+            lines.extend(_pw_source_lines(payload) if payload.get("ok")
+                         else [f"· price_watch: не выполнено — {r['kind'] or 'ошибка'}"])
+        else:
+            lines.append(_wave_task_line(r))
     if link:
         lines.append(f"Полное досье: {link}")
     return "\n".join(lines)

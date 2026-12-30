@@ -192,6 +192,7 @@ LLM_ROUTES_PREFIXES = [
     "/cron/shop-tick",             # SHOP-4 (#172): такт вотчлиста — без этого Render-cron ловил молчаливый 404 от mlog (ловим живым деплоем)
     "/cron/cleanup-tool-output",   # FO-016: чистка tool-output — тот же класс пропуска
     "/cron/consolidate-memory",    # консолидация памяти — тот же класс пропуска
+    "/cron/price-watch-run",       # SUPPLY-PRICE-1 (#858 A.4): нарезка прогонов ценового дозора по реестру — зовёт слот scheduler (mlog) и внешний крон; auth CRON_SECRET + slot_mem_guard в роуте, до вердиктов владельца нарезка честно пустая
     "/scheduler/golden-evals",     # golden-эвалы по крону — тот же класс пропуска
     "/shop/dossier/",              # SHOP-5 (#172): GET HTML-досье по HMAC-токену ?t= (клик из inline-кнопки). ВАЖНО: префикс со слэшем — POST /shop/dossier (внутренний, без auth) остаётся публично недостижим; POST /shop/product|watch|watch-list дёргает только mlog на 127.0.0.1:4000
     "/news/stats",         # read-only counters, used by the smoke script,
