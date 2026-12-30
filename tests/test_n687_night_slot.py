@@ -193,15 +193,29 @@ def _wait_health(proc, deadline_s: int = 180) -> None:
 
 
 def _wait_night_artifacts(db_path: Path, timeout_s: int):
-    """Ждём запись NightSlot (admin_night_reports, scan_data='night-slot')."""
+    """Ждём запись NightSlot (admin_night_reports, scan_data='night-slot')
+    И шапку ночи в ленте владельца (owner_outbox, source='night').
+
+    Гейт именно по обоим сигналам: INSERT отчёта (app.mlog:2272) и
+    OutboxPut шапки (:2274) — два отдельных SQLite-коммита; на медленном
+    CI-раннере тест успевал прочитать ленту МЕЖДУ ними (джоба
+    162907875231: reports-строка видна, night='' → флaky-красный
+    test_n707_a; локально всегда зелёный — окно между коммитами
+    микроскопическое). Тесты читают owner_outbox — гейт по нему же.
+    """
     deadline = time.time() + timeout_s
+    reports = outbox = False
     while time.time() < deadline:
         try:
-            rows = _db_rows(db_path, "SELECT id FROM admin_night_reports WHERE scan_data='night-slot' LIMIT 1")
-            if rows:
-                return True
+            if not reports:
+                rows = _db_rows(db_path, "SELECT id FROM admin_night_reports WHERE scan_data='night-slot' LIMIT 1")
+                reports = bool(rows)
+            if not outbox:
+                outbox = bool(_outbox_texts(db_path, "night"))
         except sqlite3.Error:
             pass
+        if reports and outbox:
+            return True
         time.sleep(3)
     return False
 
