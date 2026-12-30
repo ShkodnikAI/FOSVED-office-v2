@@ -1967,6 +1967,7 @@ def supply_result_endpoint():
     return jsonify({"ok": True, "task_id": task_id,
                     "offers_saved": res.get("offers_saved", 0),
                     "posts_saved": res.get("posts_saved", 0),
+                    "journal_written": res.get("journal_written", 0),
                     "platform_ok": res.get("ok"),
                     "kind": res.get("kind")})
 
