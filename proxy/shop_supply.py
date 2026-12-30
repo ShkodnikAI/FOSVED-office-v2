@@ -51,6 +51,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -371,6 +372,117 @@ def enqueue_price_watch(run_id, position_id, name, source_urls, product_id=None)
     _audit(f"enqueue price_watch task={task_id} run={run_id} "
            f"position={position_id} sources={len(sources)}", STATUS_PENDING)
     return task_id
+
+
+# Интервалы частоты прогонов позиции (реестр #858 A.4), секунды
+PRICE_WATCH_INTERVAL_S = {"daily": 86400, "weekly": 7 * 86400,
+                          "monthly": 30 * 86400}
+
+
+def price_watch_registry_path():
+    """Путь реестра позиций в репо (версионированный артефакт, как
+    data/mcp_access_registry.json #862)."""
+    from proxy.core import BASE_DIR
+    return os.path.join(str(BASE_DIR), "data", "price_watch_positions.json")
+
+
+def run_price_watch_due(registry_path=None, now=None):
+    """#858 A.4: нарезать задания ценового дозора по реестру.
+
+    Системность («встраивай в системный процесс», слово владельца 26.12):
+    нарезка вызывается из /cron/price-watch-run (слот scheduler) и честно
+    НЕ ставит ни одного задания до вердиктов владельца — позиция идёт в
+    прогон только при approved:true И всех утверждённых параметрах реестра
+    (params все approved:true). Срок — по частоте: в журнале нет ok-строк
+    позиции за интервал (daily/weekly/monthly); resume A.1 дописывает
+    недобранные источники в открытый run.
+
+    Возвращает {"enqueued": [{position, task_id}...], "skipped":
+    [{position, reason}...], "registry": path}. Падение реестра/журнала не
+    роняет слот (ошибка в "skipped").
+    """
+    path = registry_path or price_watch_registry_path()
+    skipped, enqueued = [], []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            reg = json.load(f)
+    except (OSError, ValueError) as e:
+        return {"enqueued": [], "skipped": [{"position": "*",
+                                             "reason": f"реестр не читается: {e}"}],
+                "registry": path}
+    params = reg.get("params") or {}
+    params_approved = all(
+        isinstance((params.get(k) or {}).get("approved"), bool)
+        and params[k]["approved"] for k in
+        ("outlier_pct", "jump_pct", "stale_days", "min_sources", "vat",
+         "price_kind", "frequency"))
+    if not params_approved:
+        skipped.append({"position": "*",
+                        "reason": "параметры реестра не утверждены владельцем "
+                                  "(approved:false — наряд #858)"})
+        return {"enqueued": [], "skipped": skipped, "registry": path}
+    from proxy.core import _query
+    from proxy.shop_price_journal import read_rows
+    now = now or datetime.now(timezone.utc)
+    for p in reg.get("positions") or []:
+        pos_id = str(p.get("position") or "")
+        if not p.get("approved"):
+            skipped.append({"position": pos_id,
+                            "reason": "позиция не утверждена владельцем"})
+            continue
+        freq = p.get("frequency") or "weekly"
+        interval = PRICE_WATCH_INTERVAL_S.get(freq, PRICE_WATCH_INTERVAL_S["weekly"])
+        ok_ts = [r.get("ts_iso") for r in read_rows(tail=10000)
+                 if r.get("position_id") == pos_id and r.get("outcome") == "ok"
+                 and r.get("ts_iso")]
+        if ok_ts:
+            try:
+                latest = max(datetime.strptime(t[:19], "%Y-%m-%dT%H:%M:%S")
+                             .replace(tzinfo=timezone.utc) for t in ok_ts)
+                if (now - latest).total_seconds() < interval:
+                    skipped.append({"position": pos_id,
+                                    "reason": f"не подошёл срок ({freq})"})
+                    continue
+            except ValueError:
+                pass  # битый ts в журнале — считаем срок подошедшим
+        run_id = f"pw-{now.strftime('%Y%m%dT%H%M')}-{pos_id}"
+        # дубликат-гард: открытое (pending/dispatched) задание этого run уже
+        # в очереди — двойной вызов слота в ту же минуту не плодит задания
+        # (resume A.1 фильтрует ok-источники по run, но у нового run их
+        # ещё нет — гард именно по открытым заданиям; сравнение по
+        # разобранному package.run_id — без LIKE-хрупкости к сепараторам)
+        open_pw = _query(
+            "SELECT query FROM shop_supply_queue WHERE type=? "
+            "AND status IN (?, ?)",
+            (TASK_TYPE_PRICE_WATCH, STATUS_PENDING, STATUS_DISPATCHED),
+            fetch=True) or []
+        already_open = False
+        for r in open_pw:
+            try:
+                if json.loads(r["query"] or "{}").get("run_id") == run_id:
+                    already_open = True
+                    break
+            except (ValueError, TypeError):
+                continue  # кривой пакет не роняет нарезку
+        if already_open:
+            skipped.append({"position": pos_id,
+                            "reason": "задание этого прогона уже в очереди"})
+            continue
+        # имя источника для журнала — хост URL (детерминированно, без ручных
+        # полей: реестр держит только URL — п.5 наряда всё равно за владельцем)
+        src_urls = []
+        for s in (p.get("sources") or []):
+            m = re.match(r"^https?://([^/?#]+)", str(s or ""))
+            src_urls.append((m.group(1) if m else str(s), str(s)))
+        task_id = enqueue_price_watch(
+            run_id, pos_id, p.get("name") or pos_id, src_urls,
+            product_id=p.get("product_id"))
+        if task_id:
+            enqueued.append({"position": pos_id, "task_id": task_id})
+        else:
+            skipped.append({"position": pos_id,
+                            "reason": "все источники ok (resume)"})
+    return {"enqueued": enqueued, "skipped": skipped, "registry": path}
 
 
 def expire_stale_tasks():

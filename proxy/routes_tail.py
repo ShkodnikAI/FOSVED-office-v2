@@ -2000,6 +2000,26 @@ def cron_cleanup_tool_output():
     return jsonify({"ok": True, "removed": removed})
 
 
+# ── SUPPLY-PRICE-1 (#858 A.4): нарезка прогонов ценового дозора ──────────
+# Реестр позиций data/price_watch_positions.json (версионированный артефакт
+# с гвардом CI, как реестр допусков #862). До вердиктов владельца
+# (все approved:false) нарезка честно пустая — система не «повиснет» и не
+# начнёт ходить по сайтам сама: слово владельца 26.12 «встраивай в
+# системный процесс» исполнено триггером для scheduler-слота, вердикты —
+# действия владельца из наряда.
+@app.route("/cron/price-watch-run", methods=["GET"])
+@slot_mem_guard
+def cron_price_watch_run():
+    if not cron_secret_ok():  # №425: декодированное ИЛИ сырое значение query
+        return "Forbidden", 403
+    from proxy.shop_supply import run_price_watch_due
+    res = run_price_watch_due()
+    _log_audit("price_watch_run", {"enqueued": len(res.get("enqueued") or []),
+                                   "skipped": len(res.get("skipped") or [])},
+               "system")
+    return jsonify(res)
+
+
 # ── FO-017: Dialog v2 — Part-модель + event-log с per-session seq ────────
 # Эндпоинты для mlog/админов: запись реплик с Parts, тулз-события,
 # лента/восстановление, идемпотентная миграция dialog_history (обратимая).
