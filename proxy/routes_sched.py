@@ -1125,6 +1125,20 @@ def scheduler_morning_brief():
                 brief = brief + "\n\n" + _tgl
         except Exception as e:  # noqa: BLE001
             log.warning(f"[morning_brief] tg body line failed: {e}")
+        # #860 A.5: профильные дайджесты сбора — дословно программой
+        # (заголовки/URL не искажаются пересказом модели), один блок на
+        # утверждённый профиль, объём ≤ cap_per_digest, дубли гасятся
+        # реестром reported_items; пометка «сообщено» — только после
+        # успешной отправки (ниже, тот же порядок, что у бриф-событий №597)
+        collect_block, collect_keys = "", []
+        try:
+            from proxy.collect_pipeline import collect_digest_blocks
+            collect_block, collect_keys, _cn = collect_digest_blocks()
+            if collect_block:
+                brief = brief + "\n\n" + collect_block
+        except Exception as e:  # noqa: BLE001 — дайджест не роняет бриф
+            log.warning(f"[morning_brief] collect digest failed: {e}")
+            collect_keys = []
 
         msg_id = _tg_send_formatted(owner_id, brief, dept="yana")
         # №587 A.2: ряд оценки к брифу Яны (kind=brief)
@@ -1143,6 +1157,17 @@ def scheduler_morning_brief():
                                    for it in night_news_keys if it.get("key") and it.get("title")})
             except Exception as e:
                 _log_error(f"brief: reported_items mark failed: {e}",
+                           source="scheduler_morning_brief", dept="yana", kind="registry")
+        # #860 A.5: дайджесты сбора — в реестр сообщённого ТОЛЬКО после
+        # успешной отправки (сбой = «не сообщено»: элемент уйдёт в следующий
+        # слот — вечернюю сводку); тот же механизм, что у бриф-событий №597
+        if msg_id and collect_keys:
+            try:
+                from proxy import reported as rpt
+                from proxy.collect_pipeline import CHANNEL as _COLLECT_CH
+                rpt.mark_many(_COLLECT_CH, collect_keys)
+            except Exception as e:
+                _log_error(f"brief: collect digest mark failed: {e}",
                            source="scheduler_morning_brief", dept="yana", kind="registry")
         # №588 B.2: бриф — в dialog_history (dept='yana', role='assistant',
         # chat_id=owner) тем же способом, каким пишутся обычные ответы Яны;
@@ -1346,10 +1371,32 @@ def scheduler_evening_summary():
         result = call_llm("yana", messages)
         summary = result["reply"]
 
+        # #860 A.5: профильные дайджесты сбора — дословно программой после
+        # модели (как мировые события брифа #689 B.1), один блок на профиль;
+        # утром отправленное уже в reported_items — повторно не уйдёт
+        collect_block, collect_keys = "", []
+        try:
+            from proxy.collect_pipeline import collect_digest_blocks
+            collect_block, collect_keys, _cn = collect_digest_blocks()
+            if collect_block:
+                summary = summary + "\n\n" + collect_block
+        except Exception as e:  # noqa: BLE001 — дайджест не роняет сводку
+            log.warning(f"[evening_summary] collect digest failed: {e}")
+            collect_keys = []
+
         # Send to owner
         msg_id = _tg_send_message(owner_id, summary)
         # №587 A.2: ряд оценки к вечерней сводке
         owner_rate_attach(owner_id, msg_id, "yana", kind="digest")
+        # #860 A.5: пометка «сообщено» — только после успешной отправки
+        if msg_id and collect_keys:
+            try:
+                from proxy import reported as rpt
+                from proxy.collect_pipeline import CHANNEL as _COLLECT_CH
+                rpt.mark_many(_COLLECT_CH, collect_keys)
+            except Exception as e:
+                _log_error(f"evening: collect digest mark failed: {e}",
+                           source="scheduler_evening_summary", dept="yana", kind="registry")
 
         # Publish daily digest to archive channel
         if TELEGRAM_ARCHIVE_CHANNEL_ID:
