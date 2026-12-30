@@ -262,11 +262,41 @@ pattern AdminMetricsAnalysis() -> String {
   // #705 A.4: источники данных — под TryVal; сбой источника (прод-класс
   // «database is locked») — честная подстановка в промпт, не падение фазы
   // и не падение всего AdminNightCycle (прод 11.11).
+  // NIGHT-DEPT-1 #869: источник 1 — legacy dialog_history, role user,
+  // как было; источник 2 — v2 dialog_message, role user (зеркало
+  // RecordUserMessage, живое при любой ветке департамента); источник 3 —
+  // token_usage по dept за 24ч (реальная LLM-нагрузка отделов, тот же
+  // источник, что top_depts утреннего брифа). Пустое окно и сбой БД —
+  // разные строки: из отчёта фазы 3 читается, какой источник дал данные.
   let tr_tasks = try query("SELECT dept, COUNT(*) as cnt FROM dialog_history WHERE created_at > datetime('now', '-24 hours') AND role = 'user' GROUP BY dept ORDER BY cnt DESC", [])
   // №327-класс: решения на данных из БД — через redact (гвард аудита №312)
   let tasks_ok = redact(to_string(TryVal(tr_tasks)), "all")
-  let mut tasks_s = "недоступны (БД)"
-  if ct_eq(tasks_ok, "()") == false then { tasks_s = tasks_ok }
+  let mut tasks_legacy = "недоступны (БД)"
+  if ct_eq(tasks_ok, "()") == false then { tasks_legacy = tasks_ok }
+  let tr_tasks_v2 = try query("SELECT dept, COUNT(*) as cnt FROM dialog_message WHERE created_at > datetime('now', '-24 hours') AND role = 'user' GROUP BY dept ORDER BY cnt DESC", [])
+  let tasks_v2_ok = redact(to_string(TryVal(tr_tasks_v2)), "all")
+  let mut tasks_v2 = "недоступны (БД)"
+  if ct_eq(tasks_v2_ok, "()") == false then { tasks_v2 = tasks_v2_ok }
+  let tr_calls = try query("SELECT dept, COUNT(*) as cnt FROM token_usage WHERE created_at > datetime('now', '-24 hours') GROUP BY dept ORDER BY cnt DESC LIMIT 8", [])
+  let calls_ok = redact(to_string(TryVal(tr_calls)), "all")
+  let mut calls_s = "недоступны (БД)"
+  if ct_eq(calls_ok, "()") == false then { calls_s = calls_ok }
+  // пустой источник (пустой список) и сбой источника — разные метки:
+  // пустой список даёт честное «нет», сбой оставляет «недоступны (БД)»
+  let mut tasks_legacy_s = tasks_legacy
+  if ct_eq(tasks_legacy, "[]") then { tasks_legacy_s = "нет" }
+  let mut tasks_v2_s = tasks_v2
+  if ct_eq(tasks_v2, "[]") then { tasks_v2_s = "нет" }
+  let mut calls_line = calls_s
+  if ct_eq(calls_s, "[]") then { calls_line = "нет" }
+  let mut all_empty = "yes"
+  if ct_eq(tasks_legacy_s, "нет") == false then { all_empty = "no" }
+  if ct_eq(tasks_v2_s, "нет") == false then { all_empty = "no" }
+  if ct_eq(calls_line, "нет") == false then { all_empty = "no" }
+  let mut tasks_s = "нет задач за окно 24ч — реплик владельца нет ни в legacy, ни в v2-зеркале, LLM-вызовов отделов нет (офис молчал)"
+  if ct_eq(all_empty, "no") then {
+    tasks_s = "Tasks by dept [dialog legacy]: " + tasks_legacy_s + "\n[dialog v2]: " + tasks_v2_s + "\n[dept LLM calls 24h]: " + calls_line
+  }
   let tr_errors = try query("SELECT dept, error_type, COUNT(*) as cnt FROM error_patterns WHERE created_at > datetime('now', '-24 hours') GROUP BY dept, error_type ORDER BY cnt DESC LIMIT 10", [])
   let errors_ok = redact(to_string(TryVal(tr_errors)), "all")
   let mut errors_s = "недоступны (БД)"
@@ -280,7 +310,7 @@ pattern AdminMetricsAnalysis() -> String {
   let mut admin_profile = "(профиль недоступен)"
   if ct_eq(prof_ok, "()") == false then { admin_profile = prof_ok }
   let disclaimer = AdminDisclaimer()
-  let metrics_prompt = "Analyze office metrics for the last 24 hours:\n\nTasks by dept: " + tasks_s + "\n\nErrors: " + errors_s + "\n\nLLM cost: $" + cost_s + "\n\nAnswer:\n1. Which departments are overloaded/idle?\n2. Which errors repeat?\n3. Is spending optimal?\n4. Any departments needing attention?"
+  let metrics_prompt = "Analyze office metrics for the last 24 hours:\n\n" + tasks_s + "\n\nErrors: " + errors_s + "\n\nLLM cost: $" + cost_s + "\n\nAnswer:\n1. Which departments are overloaded/idle?\n2. Which errors repeat?\n3. Is spending optimal?\n4. Any departments needing attention?"
 
   let llm_result = redact(to_string(TryVal(try call_llm(disclaimer + "\n\n" + admin_profile, metrics_prompt))), "all")
   // #705 A.4: мёртвый let-фолбэк (внутренний let затенял связку, строка
