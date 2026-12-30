@@ -324,11 +324,32 @@ def _derive_tasks(events: list[dict], run_id: str) -> list[dict]:
         if ev.get("run_id") != run_id:
             continue
         agent = ev.get("agent") or "?"
-        t = tasks.setdefault(agent, {"task": agent, "status": None,
+        evn = ev.get("event")
+        if evn == "collect_run_start":
+            # #860 A.3: чекан прогона collect-конвейера — служебное событие,
+            # задачей result.json не является (resume-якорь, не фаза).
+            continue
+        # #860 A.3: collect-события группируются по path «профиль/источник»
+        # (каждый источник — отдельная задача result.json); ночные фазы
+        # группируются по agent как раньше — их поведение не меняется.
+        key = (str(ev.get("path") or agent) if evn == "collect" else agent)
+        t = tasks.setdefault(key, {"task": key, "status": None,
                                      "attempts": 0, "reason": "",
                                      "last_ts": None})
         t["last_ts"] = ev.get("ts")
-        evn = ev.get("event")
+        if evn == "collect":
+            # #860 A.3: исходы сбора — ok/empty/partial доведены (пустой
+            # источник — честный ответ, не сбой; partial — собрано с
+            # известными потерями, пометка в warnings строки журнала);
+            # blocked/error — задача не выполнена.
+            st = str(ev.get("status") or "")
+            if st in ("ok", "empty", "partial"):
+                t["status"], t["reason"] = "ok", ""
+            else:
+                t["status"] = "failed"
+                t["reason"] = str((ev.get("detail") or {}).get("reason")
+                                  or f"сбор {st or 'unknown'}")[:200]
+            continue
         if evn in ("phase", "task_created"):
             t["attempts"] += 1
             code = ev.get("status")
@@ -594,6 +615,20 @@ def latest_catalog() -> str | None:
 
 def read_events(date: str) -> list[dict]:
     return _read_events(date)
+
+
+def read_events_for_run(run_id: str) -> list[dict]:
+    """События одного прогона по run_id в окне каталогов (сегодня/вчера).
+
+    #860 A.3: resume-проверки collect-конвейера («источник уже ok в этом
+    прогоне — сеть повторно не дёргается») и постмортем без знания даты
+    каталога. Прогон, начатый до полуночи, продолжает свой каталог —
+    окно в два дня его покрывает (граница _resolve_catalog)."""
+    out: list[dict] = []
+    for d in dict.fromkeys((_minsk_day(0), _minsk_day(-1))):
+        out.extend(ev for ev in _read_events(d)
+                   if ev.get("run_id") == run_id)
+    return out
 
 
 def read_result(date: str) -> dict:
