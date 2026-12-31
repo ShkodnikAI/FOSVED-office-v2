@@ -1222,20 +1222,20 @@ test "автомат статусов: нелегальные и термина�
 }
 
 test "форма: пустое утверждение и прошедшая дата блокируются" {
-  assert_contains(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "", "2026-12-31", "{}"), "FAIL: F3")
+  assert_contains(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "", CardDueDate(30.0), "{}"), "FAIL: F3")
   assert_contains(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "100000 BYN", "2020-01-01", "{}"), "FAIL: F4")
   assert_contains(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "100000 BYN", "31.12.2026", "{}"), "FAIL: F4")
-  assert_contains(CardFormGates("finance", "number", "Касс", "100000", "2026-12-31", "{}"), "FAIL: F2")
-  assert_contains(CardFormGates("finance", "horoscope", "Тема достаточно длинная", "claim", "2026-12-31", "{}"), "FAIL: F1")
+  assert_contains(CardFormGates("finance", "number", "Касс", "100000", CardDueDate(30.0), "{}"), "FAIL: F2")
+  assert_contains(CardFormGates("finance", "horoscope", "Тема достаточно длинная", "claim", CardDueDate(30.0), "{}"), "FAIL: F1")
 }
 
 test "форма: обязательные поля вида исхода" {
-  assert_contains(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "100000 BYN", "2026-12-31", "{}"), "FAIL: F6")
-  assert_eq(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "100000 BYN", "2026-12-31", "{\"value\":100000,\"horizon_days\":30}"), "PASS")
-  assert_contains(CardFormGates("legal", "flag", "Оценка договора поставки", "clean", "2026-12-31", "{}"), "FAIL: F6")
-  assert_eq(CardFormGates("legal", "flag", "Оценка договора поставки", "clean", "2026-12-31", "{\"allowed\":\"clean|rewrite_required\"}"), "PASS")
-  assert_contains(CardFormGates("qa", "check", "Релизный чек-лист", "passed", "2026-12-31", "{}"), "FAIL: F6")
-  assert_contains(CardFormGates("kavalnya", "receipt", "Сборка стенда", "сделано", "2026-12-31", "{}"), "FAIL: F6")
+  assert_contains(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "100000 BYN", CardDueDate(30.0), "{}"), "FAIL: F6")
+  assert_eq(CardFormGates("finance", "number", "Кассовый разрыв ноябрь", "100000 BYN", CardDueDate(30.0), "{\"value\":100000,\"horizon_days\":30}"), "PASS")
+  assert_contains(CardFormGates("legal", "flag", "Оценка договора поставки", "clean", CardDueDate(30.0), "{}"), "FAIL: F6")
+  assert_eq(CardFormGates("legal", "flag", "Оценка договора поставки", "clean", CardDueDate(30.0), "{\"allowed\":\"clean|rewrite_required\"}"), "PASS")
+  assert_contains(CardFormGates("qa", "check", "Релизный чек-лист", "passed", CardDueDate(30.0), "{}"), "FAIL: F6")
+  assert_contains(CardFormGates("kavalnya", "receipt", "Сборка стенда", "сделано", CardDueDate(30.0), "{}"), "FAIL: F6")
 }
 
 test "поправка 2: несогласие не блокируется, блокируется отсутствие обоснования" {
@@ -1249,7 +1249,7 @@ test "поправка 2: несогласие не блокируется, бл
 
 test "запись: валидная карточка публикуется и отвечает из строки БД" {
   let r = CardSave("finance", "number", "Кассовый разрыв ноябрь 2026", "100000 BYN",
-    "{\"value\":100000,\"horizon_days\":30}", "2026-12-31", "stated", "yana:delegate:finance", "no", "", "{}", 0.0)
+    "{\"value\":100000,\"horizon_days\":30}", CardDueDate(30.0), "stated", "yana:delegate:finance", "no", "", "{}", 0.0)
   assert_contains(r, "OK|")
   assert_contains(r, "|published")
   let rows = query("SELECT status, provenance, review_status FROM dept_archive WHERE topic = 'Кассовый разрыв ноябрь 2026'", [])
@@ -1259,7 +1259,7 @@ test "запись: валидная карточка публикуется и 
 }
 
 test "запись: провал формы → gated, к сверке не допускается" {
-  let r = CardSave("finance", "number", "Прогноз с пустым утверждением", "", "{}", "2026-12-31", "stated", "test", "no", "", "{}", 0.0)
+  let r = CardSave("finance", "number", "Прогноз с пустым утверждением", "", "{}", CardDueDate(30.0), "stated", "test", "no", "", "{}", 0.0)
   assert_contains(r, "GATED|")
   let id = to_float(get(split(r, "|"), 1.0))
   let v = CardVerifyNumber(id, 90000.0, "owner", "")
@@ -1267,7 +1267,7 @@ test "запись: провал формы → gated, к сверке не до
 }
 
 test "запись: выведенное знание до ревью понижено (provenance=inferred → review pending)" {
-  let r = CardSave("lz", "flag", "Гипотеза о развороте тренда", "hot", "{\"allowed\":\"hot|cooled\"}", "2026-12-31", "inferred", "lz:night-phase", "no", "", "{}", 0.0)
+  let r = CardSave("lz", "flag", "Гипотеза о развороте тренда", "hot", "{\"allowed\":\"hot|cooled\"}", CardDueDate(30.0), "inferred", "lz:night-phase", "no", "", "{}", 0.0)
   assert_contains(r, "OK|")
   let id = to_float(get(split(r, "|"), 1.0))
   let rows = query("SELECT provenance, review_status FROM dept_archive WHERE id = ?", [to_string(id)])
@@ -1288,7 +1288,7 @@ test "number: ошибку считает программа (MAPE), а не м�
 
 test "number: сквозная сверка карточки — факт, ошибка, класс, статус" {
   let r = CardSave("finance", "number", "Выручка декабрь 2026 (сквозной)", "145200 BYN",
-    "{\"value\":145200,\"horizon_days\":60}", "2026-12-31", "stated", "finance:daily", "no", "", "{}", 0.0)
+    "{\"value\":145200,\"horizon_days\":60}", CardDueDate(30.0), "stated", "finance:daily", "no", "", "{}", 0.0)
   let id = to_float(get(split(r, "|"), 1.0))
   let v = CardVerifyNumber(id, 130000.0, "owner", "факт по выписке банка")
   assert_contains(v, "OK|error=")
@@ -1309,7 +1309,7 @@ test "number: повторная сверка терминальной карт�
 
 test "flag: исход вне допустимых — форма, а не мнение; совпадение считается" {
   let r = CardSave("legal", "flag", "Договор поставки: оценка риска", "clean",
-    "{\"allowed\":\"clean|rewrite_required\",\"predicted\":\"clean\"}", "2026-12-31", "stated", "legal:daily", "no", "", "{}", 0.0)
+    "{\"allowed\":\"clean|rewrite_required\",\"predicted\":\"clean\"}", CardDueDate(30.0), "stated", "legal:daily", "no", "", "{}", 0.0)
   let id = to_float(get(split(r, "|"), 1.0))
   assert_contains(CardVerifyFlag(id, "maybe", "owner", ""), "NO|исход 'maybe' вне допустимых")
   let v = CardVerifyFlag(id, "rewrite_required", "owner", "контрагент потребовал правки")
@@ -1318,7 +1318,7 @@ test "flag: исход вне допустимых — форма, а не мн�
 
 test "check: вердикт считает программа; приёмка не отменяет провал чек-листа" {
   let r = CardSave("qa", "check", "Релиз 0.38: стенд офиса", "готов к релизу",
-    "{\"checks\":\"suite,security,ai_evals\"}", "2026-12-31", "stated", "qa:release", "no", "", "{}", 0.0)
+    "{\"checks\":\"suite,security,ai_evals\"}", CardDueDate(30.0), "stated", "qa:release", "no", "", "{}", 0.0)
   let id = to_float(get(split(r, "|"), 1.0))
   let v = CardVerifyCheck(id, "[{\"id\":\"suite\",\"pass\":true},{\"id\":\"security\",\"pass\":false},{\"id\":\"ai_evals\",\"pass\":true}]", "accepted", "owner")
   assert_contains(v, "OK|fail|66.666")
@@ -1330,7 +1330,7 @@ test "check: вердикт считает программа; приёмка н
 
 test "check: полный чек-лист закрывает карточку" {
   let r = CardSave("qa", "check", "Релиз 0.38: второй заход", "готов после правок",
-    "{\"checks\":\"suite,security,ai_evals\"}", "2026-12-31", "stated", "qa:release", "no", "", "{}", 0.0)
+    "{\"checks\":\"suite,security,ai_evals\"}", CardDueDate(30.0), "stated", "qa:release", "no", "", "{}", 0.0)
   let id = to_float(get(split(r, "|"), 1.0))
   let v = CardVerifyCheck(id, "[{\"id\":\"suite\",\"pass\":true},{\"id\":\"security\",\"pass\":true},{\"id\":\"ai_evals\",\"pass\":true}]", "accepted", "owner")
   assert_contains(v, "OK|pass|100%")
@@ -1340,7 +1340,7 @@ test "check: полный чек-лист закрывает карточку" {
 
 test "receipt: приёмка как в нарядах — ok закрывает, fail возвращает в rework" {
   let r = CardSave("kavalnya", "receipt", "Сборка стенда 0.38", "стенд поднят, krovi нет",
-    "{\"effect\":\"стенд 0.38 доступен, smoke-тест зелёный\"}", "2026-12-31", "stated", "narad:620", "no", "", "{}", 0.0)
+    "{\"effect\":\"стенд 0.38 доступен, smoke-тест зелёный\"}", CardDueDate(30.0), "stated", "narad:620", "no", "", "{}", 0.0)
   let id = to_float(get(split(r, "|"), 1.0))
   assert_contains(CardVerifyReceipt(id, "ref", "maybe", "owner"), "NO|вердикт должен быть ok или fail")
   assert_contains(CardVerifyReceipt(id, "", "ok", "owner"), "NO|нет доказательства эффекта")
@@ -1361,7 +1361,7 @@ test "оценка: при достаточном n считает програ�
   let mut i = 0.0
   while i < 10.0 {
     let rr = CardSave("marketing", "number", "Прогноз охвата кампании #" + to_string(i), "100000",
-      "{\"value\":100000,\"horizon_days\":30}", "2026-12-31", "stated", "marketing:daily", "no", "", "{}", 0.0)
+      "{\"value\":100000,\"horizon_days\":30}", CardDueDate(30.0), "stated", "marketing:daily", "no", "", "{}", 0.0)
     let id = to_float(get(split(rr, "|"), 1.0))
     let _ = CardVerifyNumber(id, 95000.0, "owner", "")
     i = i + 1.0
@@ -1375,7 +1375,7 @@ test "оценка: при достаточном n считает програ�
 }
 
 test "созрело к сверке: общий слот вместо 12 выключенных" {
-  let r = CardSave("lz", "flag", "Созревшая карточка ЛЗ", "hot", "{\"allowed\":\"hot|cooled\"}", "2026-12-31", "stated", "lz", "no", "", "{}", 0.0)
+  let r = CardSave("lz", "flag", "Созревшая карточка ЛЗ", "hot", "{\"allowed\":\"hot|cooled\"}", CardDueDate(30.0), "stated", "lz", "no", "", "{}", 0.0)
   let id = to_float(get(split(r, "|"), 1.0))
   // Окно сверки создать в будущем нельзя (гейт F4) — «созревание» имитируем
   // так, как это делает время: окно уже наступило.
@@ -1402,9 +1402,9 @@ test "бюджет: ключ daily_budget_<dept> проверяется до з�
   // сева/миграции (#626/#664 сеют 10.00, порядок dept-тестов не важен)
   let _ = db_execute("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('daily_budget_osp', '2.00')", [])
   let _ = db_execute("UPDATE system_settings SET value = '2.00' WHERE key = 'daily_budget_osp'", [])
-  let ok = CardSave("osp", "number", "Прогноз в пределах бюджета", "0.6", "{\"value\":0.6,\"horizon_days\":30}", "2026-12-31", "stated", "osp", "no", "", "{}", 1.5)
+  let ok = CardSave("osp", "number", "Прогноз в пределах бюджета", "0.6", "{\"value\":0.6,\"horizon_days\":30}", CardDueDate(30.0), "stated", "osp", "no", "", "{}", 1.5)
   assert_contains(ok, "OK|")
-  let over = CardSave("osp", "number", "Прогноз сверх бюджета", "0.7", "{\"value\":0.7,\"horizon_days\":30}", "2026-12-31", "stated", "osp", "no", "", "{}", 1.5)
+  let over = CardSave("osp", "number", "Прогноз сверх бюджета", "0.7", "{\"value\":0.7,\"horizon_days\":30}", CardDueDate(30.0), "stated", "osp", "no", "", "{}", 1.5)
   assert_contains(over, "GATED|")
   assert_contains(over, "B1 дневной бюджет osp исчерпан")
 }
@@ -1414,7 +1414,7 @@ test "форма прошла, бюджет исчерпан → gated (регр
   let _ = db_execute("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('daily_budget_osp', '2.00')", [])
   let _ = db_execute("UPDATE system_settings SET value = '2.00' WHERE key = 'daily_budget_osp'", [])
   let r = CardSave("osp", "number", "Прогноз после исчерпания бюджета", "0.5",
-    "{\"value\":0.5,\"horizon_days\":30}", "2026-12-31", "stated", "osp", "no", "", "{}", 5.0)
+    "{\"value\":0.5,\"horizon_days\":30}", CardDueDate(30.0), "stated", "osp", "no", "", "{}", 5.0)
   assert_contains(r, "GATED|")
   assert_contains(r, "PASS | FAIL: B1")
   let rows = query("SELECT status, gate_report FROM dept_archive WHERE topic = 'Прогноз после исчерпания бюджета'", [])
@@ -1633,9 +1633,9 @@ test "n639: legacy ComputeFinanceMAPE — знаменатель только п
 // ══════════════════════════════════════════════════════════════════════════
 
 test "n640: хвост извлекается и вырезается программой — валидный JSON" {
-  let ans = "Прогноз готов.\n```card\n{\"kind\":\"number\",\"claim\":\"Выручка декабря 210000 BYN\",\"verify_by\":\"2026-12-31\",\"value\":210000}\n```"
+  let ans = "Прогноз готов.\n```card\n{\"kind\":\"number\",\"claim\":\"Выручка декабря 210000 BYN\",\"verify_by\":\"" + CardDueDate(30.0) + "\",\"value\":210000}\n```"
   assert_contains(CardTailValidate(ans), "OK|")
-  assert_eq(CardTailExtract(ans), "{\"kind\":\"number\",\"claim\":\"Выручка декабря 210000 BYN\",\"verify_by\":\"2026-12-31\",\"value\":210000}")
+  assert_eq(CardTailExtract(ans), "{\"kind\":\"number\",\"claim\":\"Выручка декабря 210000 BYN\",\"verify_by\":\"" + CardDueDate(30.0) + "\",\"value\":210000}")
   let stripped = CardTailStrip(ans)
   assert_eq(stripped, "Прогноз готов.\n")
   assert_eq(contains(stripped, "```card"), false)
@@ -1653,7 +1653,7 @@ test "n640: битый JSON в хвосте — FAIL, а не BARE (FAIL ≠ BAR
 
 test "n640: kill-switch — нет ключа = off, off не пишет и не меняет ответ" {
   let _ = db_execute_with_grant(grant_issue("db:delete:system_settings", 60.0, "once"), "DELETE FROM system_settings WHERE key = 'card_seam_enabled'", [])
-  let ans = "Ответ отдела.\n```card\n{\"kind\":\"flag\",\"claim\":\"оценка риска\",\"verify_by\":\"2026-12-31\",\"allowed\":\"clean\"}\n```"
+  let ans = "Ответ отдела.\n```card\n{\"kind\":\"flag\",\"claim\":\"оценка риска\",\"verify_by\":\"" + CardDueDate(30.0) + "\",\"allowed\":\"clean\"}\n```"
   assert_eq(CardSeamVerdict("seamoff", ans, 0.0), "OFF")
   let n = query("SELECT COUNT(*) AS n FROM dept_archive WHERE dept = 'seamoff'", [])
   assert_eq(to_float(to_string(json_get(get(n, 0.0), "n", "1"))), 0.0)
@@ -1668,7 +1668,7 @@ test "n640: шов OK — валидный хвост становится ка�
   // #669 A.1: шов по отделам — нужны ОБА ключа: глобальный и департаментский
   let _ = db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('card_seam_enabled', 'on')", [])
   let _ = db_execute("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('card_seam_enabled:seamok', 'on')", [])
-  let ans = "Прогноз кассового разрыва готов.\n```card\n{\"kind\":\"number\",\"claim\":\"Кассовый разрыв декабрь 120000 BYN\",\"verify_by\":\"2026-12-31\",\"value\":120000}\n```"
+  let ans = "Прогноз кассового разрыва готов.\n```card\n{\"kind\":\"number\",\"claim\":\"Кассовый разрыв декабрь 120000 BYN\",\"verify_by\":\"" + CardDueDate(30.0) + "\",\"value\":120000}\n```"
   let v = CardSeamVerdict("seamok", ans, 0.0)
   assert_contains(v, "OK|")
   assert_contains(v, "|published")
